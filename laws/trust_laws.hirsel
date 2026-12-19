@@ -1,0 +1,466 @@
+fn check(ok: bool, message: String) -> Result[(), String] {
+    if ok {
+        Ok(())
+    } else {
+        Error(string.from(message))
+    }
+}
+
+fn env(json: String) -> envelope.Envelope {
+    envelope_laws.parse(json)
+}
+
+fn root() -> trust.TrustRoot {
+    result.unwrap(trust.parse_root(string.as_bytes(vectors.ROOT1_DOC), envelope.defaults()))
+}
+
+fn chain(links: List[String]) -> trust.DelegationChain {
+    let mut out: List[envelope.Envelope] = list.new()
+    for l in links {
+        list.push(mut out, env(l))
+    }
+    trust.DelegationChain(links: take out)
+}
+
+fn no_floors() -> List[trust.Checkpoint] {
+    list.new()
+}
+
+fn floor(role: String, sequence: u64, digest_hex: String) -> List[trust.Checkpoint] {
+    let mut out: List[trust.Checkpoint] = list.new()
+    list.push(
+        mut out,
+        trust.Checkpoint(
+            role: string.from(role),
+            sequence: sequence,
+            digest: envelope_laws.hex(digest_hex),
+        ),
+    )
+    take out
+}
+
+fn verify_at(
+    r: trust.TrustRoot,
+    statement: String,
+    links: List[String],
+    scope: String,
+    now: u64,
+    floors: List[trust.Checkpoint],
+) -> Result[trust.Delegated, trust.Error] {
+    trust.verify_delegated(env(statement), r, chain(links), scope, now, floors, envelope.defaults())
+}
+
+fn verify(
+    statement: String,
+    links: List[String],
+    scope: String,
+) -> Result[trust.Delegated, trust.Error] {
+    verify_at(root(), statement, links, scope, vectors.NOW, no_floors())
+}
+
+fn not_met(r: Result[trust.Delegated, trust.Error], role: String) -> bool {
+    if let Error(ThresholdNotMet(role: got, verified: _, required: _)) = r {
+        got == role
+    } else {
+        false
+    }
+}
+
+// The checkpoint digests are Python hashlib's SHA-256 of the signed documents.
+@test
+fn delegated_statement_is_accepted_with_checkpoints() -> Result[(), String] {
+    let Ok(d) = verify(vectors.STMT_REL1, [vectors.DEL_RELEASE], "release/stable/hirsel") else {
+        return Error("root -> release -> statement refused")
+    }
+    check(d.role == "release" && list.len(d.key_ids) == 1 && d.key_ids[0] == "rel1", "signer")?
+    check(d.payload_type == attestation.PAYLOAD_TYPE, "payload type")?
+    check(list.len(d.checkpoints) == 2, "two checkpoints")?
+    let c0 = d.checkpoints[0]
+    let c1 = d.checkpoints[1]
+    check(
+        c0.role == "root"
+            && c0.sequence == 1
+            && c0.digest == envelope_laws.hex(vectors.ROOT1_DIGEST),
+        "root checkpoint",
+    )?
+    check(
+        c1.role == "release"
+            && c1.sequence == 5
+            && c1.digest == envelope_laws.hex(vectors.RELEASE_DIGEST),
+        "release checkpoint",
+    )?
+    let Ok(
+        ci,
+    ) = verify(
+        vectors.STMT_CI1,
+        [vectors.DEL_RELEASE, vectors.DEL_CI],
+        "release/nightly/2026-12-19",
+    ) else {
+        return Error("root -> release -> ci -> statement refused")
+    }
+    check(ci.role == "ci" && list.len(ci.checkpoints) == 3, "two-link chain")?
+    let Ok(direct) = verify(vectors.STMT_ROOT12, [], "anything") else {
+        return Error("root-signed statement refused")
+    }
+    check(direct.role == "root" && list.len(direct.key_ids) == 2, "root threshold signers")
+}
+
+// A link needs `threshold` distinct root keys; one key signing twice is one key.
+@test
+fn link_threshold_counts_distinct_keys() -> Result[(), String] {
+    check(
+        not_met(verify(vectors.STMT_REL1, [vectors.DEL_RELEASE_ONE_SIG], "release/x"), "root"),
+        "one root signature",
+    )?
+    check(
+        not_met(
+            verify(vectors.STMT_REL1, [vectors.DEL_RELEASE_SAME_KEY_TWICE], "release/x"),
+            "root",
+        ),
+        "one root key twice",
+    )
+}
+
+// A child cannot widen its delegator's scopes, nor move sideways out of them.
+@test
+fn delegations_only_narrow_scopes() -> Result[(), String] {
+    if let Error(
+        ScopeEscalation(r),
+    ) = verify(
+        vectors.STMT_CI1,
+        [vectors.DEL_RELEASE, vectors.DEL_CI_ESCALATE],
+        "release/nightly/x",
+    ) {
+        check(r == "ci", "escalating role named")?
+    } else {
+        return Error("ci widened release/* to *")
+    }
+    if let Error(
+        ScopeEscalation(_),
+    ) = verify(vectors.STMT_CI1, [vectors.DEL_RELEASE, vectors.DEL_CI_SIBLING], "docs/x") {} else {
+        return Error("ci moved from release/* to docs/*")
+    }
+    if let Error(ScopeDenied(r)) = verify(vectors.STMT_REL1, [vectors.DEL_RELEASE], "docs/readme") {
+        check(r == "release", "denied role named")
+    } else {
+        Error("release signed outside release/*")
+    }
+}
+
+// rel2 holds only release/stable/*: it cannot delegate release/nightly/* nor sign
+// release/beta, though its role could.
+@test
+fn key_scopes_bound_what_a_key_signs() -> Result[(), String] {
+    check(
+        not_met(
+            verify(
+                vectors.STMT_CI1,
+                [vectors.DEL_RELEASE, vectors.DEL_CI_BY_REL2],
+                "release/nightly/x",
+            ),
+            "release",
+        ),
+        "rel2 delegated nightly",
+    )?
+    check(
+        not_met(verify(vectors.STMT_REL2, [vectors.DEL_RELEASE], "release/beta/x"), "release"),
+        "rel2 signed beta",
+    )?
+    check(
+        result.is_ok(verify(vectors.STMT_REL2, [vectors.DEL_RELEASE], "release/stable/x")),
+        "rel2 signs stable",
+    )
+}
+
+// Expiry is `now >= expires`, against the caller's clock only.
+@test
+fn expiry_uses_the_explicit_clock() -> Result[(), String] {
+    let before = verify_at(
+        root(),
+        vectors.STMT_REL1,
+        [vectors.DEL_RELEASE_EXPIRED],
+        "release/x",
+        vectors.PAST - 1,
+        no_floors(),
+    )
+    check(result.is_ok(before), "unexpired delegation refused")?
+    if let Error(
+        Expired(r),
+    ) = verify_at(
+        root(),
+        vectors.STMT_REL1,
+        [vectors.DEL_RELEASE_EXPIRED],
+        "release/x",
+        vectors.PAST,
+        no_floors(),
+    ) {
+        check(r == "release", "expired role named")?
+    } else {
+        return Error("delegation used at its expiry")
+    }
+    if let Error(
+        Expired(r),
+    ) = verify_at(
+        root(),
+        vectors.STMT_REL1,
+        [vectors.DEL_RELEASE],
+        "release/x",
+        vectors.FAR,
+        no_floors(),
+    ) {
+        check(r == "root", "expired root named")?
+    } else {
+        return Error("expired root used")
+    }
+    check(
+        not_met(
+            verify(vectors.STMT_REL1, [vectors.DEL_RELEASE_REL1_EXPIRED], "release/stable/x"),
+            "release",
+        ),
+        "expired key counted",
+    )?
+    check(
+        result
+            .is_ok(verify(
+            vectors.STMT_REL2,
+            [vectors.DEL_RELEASE_REL1_EXPIRED],
+            "release/stable/x",
+        )),
+        "live sibling key refused",
+    )
+}
+
+@test
+fn sequences_never_roll_back_or_fork() -> Result[(), String] {
+    let same = verify_at(
+        root(),
+        vectors.STMT_REL1,
+        [vectors.DEL_RELEASE],
+        "release/x",
+        vectors.NOW,
+        floor("release", 5, vectors.RELEASE_DIGEST),
+    )
+    check(result.is_ok(same), "the checkpointed version refused")?
+    if let Error(
+        Rollback(role: r, sequence: 4, floor: 5),
+    ) = verify_at(
+        root(),
+        vectors.STMT_REL1,
+        [vectors.DEL_RELEASE_SEQ4],
+        "release/x",
+        vectors.NOW,
+        floor("release", 5, vectors.RELEASE_DIGEST),
+    ) {
+        check(r == "release", "rolled back role")?
+    } else {
+        return Error("release 4 accepted after 5")
+    }
+    if let Error(
+        Equivocation(r),
+    ) = verify_at(
+        root(),
+        vectors.STMT_REL1,
+        [vectors.DEL_RELEASE_SEQ5_FORK],
+        "release/x",
+        vectors.NOW,
+        floor("release", 5, vectors.RELEASE_DIGEST),
+    ) {
+        check(r == "release", "forked role")?
+    } else {
+        return Error("a second release 5 accepted")
+    }
+    if let Error(
+        Rollback(role: r, sequence: 1, floor: 2),
+    ) = verify_at(
+        root(),
+        vectors.STMT_REL1,
+        [vectors.DEL_RELEASE],
+        "release/x",
+        vectors.NOW,
+        floor("root", 2, vectors.ROOT1_DIGEST),
+    ) {
+        check(r == "root", "rolled back root")
+    } else {
+        Error("root 1 accepted after 2")
+    }
+}
+
+@test
+fn revoked_keys_cannot_be_delegated() -> Result[(), String] {
+    if let Error(
+        Revoked(k),
+    ) = verify(vectors.STMT_REL1, [vectors.DEL_RELEASE_REVOKED], "release/x") {
+        check(k == "revoked1", "revoked key named")
+    } else {
+        Error("revoked key delegated")
+    }
+}
+
+// rel1 signs a link claiming root delegated ci: the delegator must be the signer's role.
+@test
+fn links_name_their_signing_role() -> Result[(), String] {
+    if let Error(
+        WrongDelegator(r),
+    ) = verify(
+        vectors.STMT_CI1,
+        [vectors.DEL_RELEASE, vectors.DEL_CI_WRONG_DELEGATOR],
+        "release/nightly/x",
+    ) {
+        check(r == "ci", "spliced role named")
+    } else {
+        Error("spliced link accepted")
+    }
+}
+
+@test
+fn chains_are_acyclic_and_bounded() -> Result[(), String] {
+    let looped = verify(
+        vectors.STMT_REL1,
+        [vectors.DEL_RELEASE, vectors.DEL_CI, vectors.DEL_BACK_TO_RELEASE],
+        "release/nightly/x",
+    )
+    if let Error(Cycle(r)) = looped {
+        check(r == "release", "repeated role named")?
+    } else {
+        return Error("release -> ci -> release accepted")
+    }
+    let mut shallow = envelope.defaults()
+    shallow.max_delegation_depth = 1
+    let deep = trust.verify_delegated(
+        env(vectors.STMT_CI1),
+        root(),
+        chain([vectors.DEL_RELEASE, vectors.DEL_CI]),
+        "release/nightly/x",
+        vectors.NOW,
+        no_floors(),
+        shallow,
+    )
+    if let Error(TooDeep(2)) = deep {
+        Ok(())
+    } else {
+        Error("depth limit ignored")
+    }
+}
+
+// A trust document is never a statement, and a statement is never a link.
+@test
+fn payload_types_do_not_cross() -> Result[(), String] {
+    if let Error(
+        WrongPayloadType(_),
+    ) = verify(vectors.DEL_CI, [vectors.DEL_RELEASE], "release/nightly/x") {} else {
+        return Error("delegation accepted as a statement")
+    }
+    if let Error(
+        WrongPayloadType(_),
+    ) = verify(vectors.STMT_REL1, [vectors.STMT_ROOT12], "release/x") {} else {
+        return Error("statement accepted as a link")
+    }
+    Ok(())
+}
+
+@test
+fn trust_documents_are_strict() -> Result[(), String] {
+    if let Error(
+        Document(_),
+    ) = verify(vectors.STMT_REL1, [vectors.DEL_RELEASE_UNKNOWN_MEMBER], "release/x") {} else {
+        return Error("unknown member accepted")
+    }
+    if let Error(
+        DuplicateKey(k),
+    ) = verify(vectors.STMT_REL1, [vectors.DEL_RELEASE_DUP_KEY], "release/x") {
+        check(k == "rel1b", "duplicate key named")?
+    } else {
+        return Error("one public key under two ids accepted")
+    }
+    if let Error(
+        BadThreshold(_),
+    ) = verify(vectors.STMT_REL1, [vectors.DEL_RELEASE_ZERO_THRESHOLD], "release/x") {} else {
+        return Error("threshold 0 accepted")
+    }
+    if let Error(
+        BadScope(s),
+    ) = verify(vectors.STMT_REL1, [vectors.DEL_RELEASE_BAD_SCOPE], "release/x") {
+        check(s == "release/*/x", "bad scope named")
+    } else {
+        Error("inner * accepted")
+    }
+}
+
+// TUF 5.3.4: a new root needs a threshold of the old root and of itself, and exactly
+// the next version. Keys it drops stop counting at once.
+@test
+fn root_rotation_needs_both_thresholds() -> Result[(), String] {
+    let d = envelope.defaults()
+    let Ok(next) = trust.rotate_root(root(), env(vectors.ROOT2_ROTATION), vectors.NOW, d) else {
+        return Error("valid rotation refused")
+    }
+    check(next.sequence == 2 && list.len(next.keys) == 3, "rotated root")?
+    if let Error(
+        ThresholdNotMet(role: _, verified: 1, required: 2),
+    ) = trust.rotate_root(root(), env(vectors.ROOT2_ONLY_NEW), vectors.NOW, d) {} else {
+        return Error("rotation without the old threshold")
+    }
+    if let Error(
+        ThresholdNotMet(role: _, verified: 1, required: 2),
+    ) = trust.rotate_root(root(), env(vectors.ROOT2_ONLY_OLD), vectors.NOW, d) {} else {
+        return Error("rotation without the new threshold")
+    }
+    if let Error(
+        BadRotation(3),
+    ) = trust.rotate_root(root(), env(vectors.ROOT3_SKIP), vectors.NOW, d) {} else {
+        return Error("rotation skipped a version")
+    }
+    let old_signers = verify_at(
+        clone(next),
+        vectors.STMT_REL1,
+        [vectors.DEL_RELEASE],
+        "release/x",
+        vectors.NOW,
+        no_floors(),
+    )
+    check(not_met(old_signers, "root"), "dropped root1 still counted")?
+    let new_signers = verify_at(
+        clone(next),
+        vectors.STMT_REL1,
+        [vectors.DEL_RELEASE_BY_ROOT4],
+        "release/x",
+        vectors.NOW,
+        no_floors(),
+    )
+    check(result.is_ok(new_signers), "new root keys refused")?
+    check(
+        not_met(verify(vectors.STMT_REL1, [vectors.DEL_RELEASE_BY_ROOT4], "release/x"), "root"),
+        "old root trusted root4",
+    )
+}
+
+// Hand table of the scope pattern rules.
+@test
+fn scope_patterns() -> Result[(), String] {
+    for (
+        child,
+        parent,
+        want,
+    ) in [
+        ("release/stable/x", "release/*", true),
+        ("release/*", "release/*", true),
+        ("release/stable/*", "release/*", true),
+        ("release/*", "release/stable/*", false),
+        ("release", "release/*", false),
+        ("releases/x", "release/*", false),
+        ("anything", "*", true),
+        ("*", "*", true),
+        ("*", "release/*", false),
+        ("a", "a", true),
+        ("a/b", "a", false),
+    ] {
+        check(trust.scope_within(child, parent) == want, "\(child) within \(parent)")?
+    }
+    for (
+        pattern,
+        want,
+    ) in [("a/*", true), ("*", true), ("", false), ("a*b", false), ("a b", false), ("**", false)] {
+        check(trust.valid_scope(pattern) == want, "valid_scope \(pattern)")?
+    }
+    Ok(())
+}

@@ -1,0 +1,27 @@
+pkg_v1.Package(
+    name: "hirsel.ai/statement",
+    version: "1.0.0",
+    min_hirsel: "0.5.0",
+    description: Some("Bounded DSSE signed envelopes, in-toto statements, domain separation, and delegated Ed25519 trust chains with threshold and rollback checks."),
+    topics: Some(["dsse", "in-toto", "signature", "ed25519", "trust"]),
+    charge: ChargeV1,
+    sources: [
+        ("pae.hirsel", "pae"),
+        ("envelope.hirsel", "envelope"),
+        ("attestation.hirsel", "attestation"),
+        ("trust.hirsel", "trust"),
+    ],
+    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    tests: Some(Tests(
+        sources: [
+            ("laws/vectors.hirsel", "vectors"),
+            ("laws/pae_laws.hirsel", "pae_laws"),
+            ("laws/envelope_laws.hirsel", "envelope_laws"),
+            ("laws/attestation_laws.hirsel", "attestation_laws"),
+            ("laws/trust_laws.hirsel", "trust_laws"),
+        ],
+        root_limit: Some(67108864),
+        grants: [],
+        runs: [],
+    )),
+)

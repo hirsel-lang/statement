@@ -1,0 +1,446 @@
+//! DSSE JSON envelopes: bounded strict parsing, canonical writing, and k-of-n
+//! signature verification over the PAE message.
+
+/// Caps applied by every parser and verifier in this package.
+pub type Limits {
+    /// Largest accepted envelope JSON, in bytes.
+    max_envelope_bytes: u64,
+    /// Largest accepted decoded payload, in bytes.
+    max_payload_bytes: u64,
+    /// Most signatures one envelope may carry.
+    max_signatures: u64,
+    /// Most subjects one in-toto statement may carry.
+    max_subjects: u64,
+    /// Most delegation links one trust chain may hold.
+    max_delegation_depth: u64,
+}
+
+/// 128 KiB envelopes, 96 KiB payloads, 16 signatures, 256 subjects, 8 delegations.
+pub fn defaults() -> Limits {
+    Limits(
+        max_envelope_bytes: 131072,
+        max_payload_bytes: 98304,
+        max_signatures: 16,
+        max_subjects: 256,
+        max_delegation_depth: 8,
+    )
+}
+
+/// One DSSE signature. `key_id` is the unauthenticated hint from the wire (empty when
+/// unset). `sig` is the decoded signature bytes.
+pub type Signature: key {
+    key_id: String,
+    sig: Bytes,
+}
+
+/// A decoded DSSE envelope. `payload` holds the decoded bytes: the exact bytes that the
+/// signatures cover and that verification hands back, never a re-parse.
+pub type Envelope: key {
+    payload_type: String,
+    payload: Bytes,
+    signatures: List[Signature],
+}
+
+/// Why an envelope was refused before any signature was checked.
+pub type ParseError =
+    EnvelopeTooLarge(u64)
+    | PayloadTooLarge(u64)
+    | NotUtf8
+    | Syntax(u64)
+    | NotObject
+    | MissingField(String)
+    | DuplicateField(String)
+    | WrongKind(String)
+    | BadBase64(String)
+    | NoSignatures
+    | TooManySignatures(u64)
+
+/// A verification key. `id` is the name verification reports; the signature's `keyid`
+/// hint only narrows which keys are tried.
+pub type Key {
+    id: String,
+    public_key: PublicKey,
+}
+
+/// Ed25519 keys are 32 bytes. ECDSA P-256 keys are 65-byte uncompressed SEC 1 points
+/// and their signatures 64-byte IEEE P1363 `r || s` over SHA-256.
+pub type PublicKey = Ed25519(Bytes) | EcdsaP256(Bytes)
+
+/// Why a threshold verification was refused. InvalidThreshold: zero or larger than the
+/// keyring. DuplicateKey: two keyring entries share an id or a public key. BadKey: an
+/// entry is not a usable public key. PayloadOverLimit and SignaturesOverLimit: the
+/// envelope exceeds `Limits`. ThresholdNotMet: fewer distinct keys verified than required.
+pub type VerifyError =
+    InvalidThreshold(u64)
+    | DuplicateKey(String)
+    | BadKey(String)
+    | PayloadOverLimit(u64)
+    | SignaturesOverLimit(u64)
+    | ThresholdNotMet(verified: u64, required: u64)
+
+/// A verified envelope: its type, the exact payload bytes that were verified, and the
+/// keyring ids of the distinct keys whose signatures verified, in keyring order.
+pub type Verified {
+    payload_type: String,
+    payload: Bytes,
+    key_ids: List[String],
+}
+
+type Seen {
+    payload_type: Option[String],
+    payload: Option[String],
+    signatures: Option[List[RawSignature]],
+    duplicate: Option[String],
+}
+
+type RawSignature {
+    key_id: Option[String],
+    sig: Option[String],
+    duplicate: Option[String],
+}
+
+/// Parses a DSSE JSON envelope. The document must be at most `max_envelope_bytes`, UTF-8,
+/// one JSON object with exactly one each of `payloadType` (string), `payload` (base64
+/// string) and `signatures` (non-empty array of objects with one `sig` and at most one
+/// `keyid`). Unknown members are ignored, as DSSE requires. Base64 may be standard or
+/// URL-safe, padded or not, but must be canonical. Duplicate known members are refused.
+pub fn parse_json(input: Bytes, limits: Limits) -> Result[Envelope, ParseError] {
+    if list.len(input) > limits.max_envelope_bytes {
+        return Error(EnvelopeTooLarge(list.len(input)))
+    }
+    let Some(text) = string.view_utf8(input) else {
+        return Error(NotUtf8)
+    }
+    if !object_start(text) {
+        return Error(NotObject)
+    }
+    let seen = match std.json.decode(text, read_seen) {
+        Ok(take s) => take s,
+        Error(e) => return Error(json_error(e)),
+    }
+    let Seen(
+        payload_type: payload_type,
+        payload: payload_text,
+        signatures: raw,
+        duplicate: duplicate,
+    ) = take seen
+    if let Some(take name) = duplicate {
+        return Error(DuplicateField(take name))
+    }
+    let Some(take payload_type) = payload_type else {
+        return Error(MissingField("payloadType"))
+    }
+    let Some(payload_text) = payload_text else {
+        return Error(MissingField("payload"))
+    }
+    let Some(raw) = raw else {
+        return Error(MissingField("signatures"))
+    }
+    if list.is_empty(raw) {
+        return Error(NoSignatures)
+    }
+    if list.len(raw) > limits.max_signatures {
+        return Error(TooManySignatures(list.len(raw)))
+    }
+    let Ok(payload) = decode_base64(string.as_bytes(payload_text)) else {
+        return Error(BadBase64("payload"))
+    }
+    if list.len(payload) > limits.max_payload_bytes {
+        return Error(PayloadTooLarge(list.len(payload)))
+    }
+    let mut signatures: List[Signature] = list.with_capacity(list.len(raw))
+    for r in raw {
+        if let Some(name) = r.duplicate {
+            return Error(DuplicateField(clone(name)))
+        }
+        let Some(sig_text) = r.sig else {
+            return Error(MissingField("sig"))
+        }
+        let Ok(sig) = decode_base64(string.as_bytes(sig_text)) else {
+            return Error(BadBase64("sig"))
+        }
+        let key_id = match r.key_id {
+            Some(k) => clone(k),
+            None => string.new(),
+        }
+        list.push(mut signatures, Signature(key_id: take key_id, sig: take sig))
+    }
+    Ok(Envelope(
+        payload_type: take payload_type,
+        payload: take payload,
+        signatures: take signatures,
+    ))
+}
+
+/// Writes the envelope as compact JSON with members in the order `payloadType`,
+/// `payload`, `signatures`, standard padded base64, and `keyid` omitted when empty.
+/// `parse_json` reads back an equal envelope.
+pub fn to_json(env: Envelope) -> String {
+    let mut out = string.with_capacity(list.len(env.payload) * 4 / 3 + 128)
+    string.push(mut out, "{\"payloadType\":")
+    std.json.push_quoted(mut out, env.payload_type)
+    string.push(mut out, ",\"payload\":\"")
+    std.base64.encode(mut out, env.payload)
+    string.push(mut out, "\",\"signatures\":[")
+    let mut first = true
+    for s in env.signatures {
+        if !first {
+            string.push(mut out, ",")
+        }
+        first = false
+        string.push(mut out, "{")
+        if string.byte_len(s.key_id) > 0 {
+            string.push(mut out, "\"keyid\":")
+            std.json.push_quoted(mut out, s.key_id)
+            string.push(mut out, ",")
+        }
+        string.push(mut out, "\"sig\":\"")
+        std.base64.encode(mut out, s.sig)
+        string.push(mut out, "\"}")
+    }
+    string.push(mut out, "]}")
+    take out
+}
+
+/// The exact bytes a signer signs for this envelope: `pae.encode(payload_type, payload)`.
+pub fn signing_message(env: Envelope) -> Bytes {
+    pae.encode(env.payload_type, env.payload)
+}
+
+/// Returns a copy of the payload after checking it against `max_payload_bytes`.
+pub fn decode_payload(env: Envelope, limits: Limits) -> Result[Bytes, VerifyError] {
+    if list.len(env.payload) > limits.max_payload_bytes {
+        return Error(PayloadOverLimit(list.len(env.payload)))
+    }
+    Ok(clone(env.payload))
+}
+
+/// Verifies one signature over `message` with `key`. A signature of the wrong length or
+/// a weak or malformed key is false, never a failure.
+pub fn verify_signature(key: PublicKey, message: Bytes, sig: Bytes) -> bool {
+    match key {
+        Ed25519(pk) => list.len(pk) == 32 && ed25519.verify(pk, message, sig),
+        EcdsaP256(pk) => list.len(pk) == 65 && pk[0] == 4u8 && p256.verify(pk, message, sig),
+    }
+}
+
+/// Verifies `env` against one Ed25519 public key and returns the verified payload.
+/// Any signature may match, whatever its `keyid` hint.
+pub fn verify_ed25519(
+    env: Envelope,
+    public_key: Bytes,
+    limits: Limits,
+) -> Result[Bytes, VerifyError] {
+    if ed25519.weak_point(public_key) {
+        return Error(BadKey("ed25519"))
+    }
+    if list.len(env.payload) > limits.max_payload_bytes {
+        return Error(PayloadOverLimit(list.len(env.payload)))
+    }
+    if list.len(env.signatures) > limits.max_signatures {
+        return Error(SignaturesOverLimit(list.len(env.signatures)))
+    }
+    let message = pae.encode(env.payload_type, env.payload)
+    for s in env.signatures {
+        if ed25519.verify(public_key, message, s.sig) {
+            return Ok(clone(env.payload))
+        }
+    }
+    Error(ThresholdNotMet(verified: 0, required: 1))
+}
+
+/// DSSE `(t, n)` verification. Each signature is tried against the keyring keys whose
+/// id equals its `keyid` hint, or against every key when the hint is empty. A key counts
+/// once however many signatures it made, and two ids for one public key are refused, so
+/// `threshold` distinct keys must have signed. Malformed signatures count as unverified.
+pub fn verify_threshold(
+    env: Envelope,
+    keyring: List[Key],
+    threshold: u64,
+    limits: Limits,
+) -> Result[Verified, VerifyError] {
+    if threshold == 0 || threshold > list.len(keyring) {
+        return Error(InvalidThreshold(threshold))
+    }
+    check_keyring(keyring)?
+    if list.len(env.payload) > limits.max_payload_bytes {
+        return Error(PayloadOverLimit(list.len(env.payload)))
+    }
+    if list.len(env.signatures) > limits.max_signatures {
+        return Error(SignaturesOverLimit(list.len(env.signatures)))
+    }
+    let message = pae.encode(env.payload_type, env.payload)
+    let mut accepted: List[bool] = list.filled(list.len(keyring), false)
+    for s in env.signatures {
+        let hinted = string.byte_len(s.key_id) > 0
+        for i in 0 .. list.len(keyring) {
+            let k = keyring[i]
+            if !accepted[i]
+                && (!hinted || k.id == s.key_id)
+                && verify_signature(k.public_key, message, s.sig) {
+                accepted[i] = true
+            }
+        }
+    }
+    let mut key_ids: List[String] = list.new()
+    for i in 0 .. list.len(keyring) {
+        if accepted[i] {
+            list.push(mut key_ids, clone(keyring[i].id))
+        }
+    }
+    if list.len(key_ids) < threshold {
+        return Error(ThresholdNotMet(verified: list.len(key_ids), required: threshold))
+    }
+    Ok(Verified(
+        payload_type: clone(env.payload_type),
+        payload: clone(env.payload),
+        key_ids: take key_ids,
+    ))
+}
+
+/// Refuses a keyring with an empty id, a repeated id, a repeated public key, or a key of
+/// the wrong shape.
+pub fn check_keyring(keyring: List[Key]) -> Result[(), VerifyError] {
+    for i in 0 .. list.len(keyring) {
+        let k = keyring[i]
+        if string.byte_len(k.id) == 0 || !key_shape(k.public_key) {
+            return Error(BadKey(clone(k.id)))
+        }
+        for j in 0 .. i {
+            let other = keyring[j]
+            if other.id == k.id || same_key(other.public_key, k.public_key) {
+                return Error(DuplicateKey(clone(k.id)))
+            }
+        }
+    }
+    Ok(())
+}
+
+fn key_shape(k: PublicKey) -> bool {
+    match k {
+        Ed25519(pk) => !ed25519.weak_point(pk),
+        EcdsaP256(pk) => list.len(pk) == 65 && pk[0] == 4u8,
+    }
+}
+
+fn same_key(a: PublicKey, b: PublicKey) -> bool {
+    match a {
+        Ed25519(x) => match b {
+            Ed25519(y) => x == y,
+            _ => false,
+        },
+        EcdsaP256(x) => match b {
+            EcdsaP256(y) => x == y,
+            _ => false,
+        },
+    }
+}
+
+/// Decodes canonical RFC 4648 base64 in the standard or URL-safe alphabet, padded or
+/// unpadded. Whitespace, mixed alphabets and nonzero pad bits are refused.
+pub fn decode_base64(text: Bytes) -> Result[Bytes, ()] {
+    let mut out: Bytes = list.new()
+    if std.base64.decode(mut out, text)
+        || std.base64.decode_unpadded(mut out, text)
+        || std.base64.decode_url(mut out, text, true)
+        || std.base64.decode_url(mut out, text, false) {
+        Ok(take out)
+    } else {
+        Error(())
+    }
+}
+
+fn object_start(s: String) -> bool {
+    let b = string.as_bytes(s)
+    let mut i: u64 = 0
+    while i < list.len(b) && (b[i] == b' ' || b[i] == b'\t' || b[i] == b'\n' || b[i] == b'\r') {
+        i += 1
+    }
+    i < list.len(b) && b[i] == b'{'
+}
+
+/// Maps a JSON reader error to the envelope's parse error.
+pub fn json_error(e: std.json.Error) -> ParseError {
+    match e {
+        Syntax(i) => Syntax(i),
+        NotFinite(i) => Syntax(i),
+        WrongKind(i) => Syntax(i),
+        IntegerRange(i) => Syntax(i),
+        Depth => Syntax(0),
+        Build(_) => Syntax(0),
+    }
+}
+
+/// Reads one JSON string value into a fresh String.
+pub fn read_text(s: String, mut c: std.json.Cursor) -> Result[String, std.json.Error] {
+    let mut out = string.new()
+    std.json.read_string(mut out, s, mut c)?
+    Ok(take out)
+}
+
+fn read_seen(s: String, mut c: std.json.Cursor) -> Result[Seen, std.json.Error] {
+    let seed = Seen(payload_type: None, payload: None, signatures: None, duplicate: None)
+    std.json.record_of(
+        s,
+        mut c,
+        take seed,
+        fn(
+            key: String,
+            input: String,
+            mut v: std.json.Cursor,
+            mut seen: Seen,
+        ) -> Result[(), std.json.Error] {
+            if key == "payloadType" {
+                if seen.payload_type != None {
+                    seen.duplicate = Some(string.from(key))
+                }
+                seen.payload_type = Some(read_text(input, mut v)?)
+            } else if key == "payload" {
+                if seen.payload != None {
+                    seen.duplicate = Some(string.from(key))
+                }
+                seen.payload = Some(read_text(input, mut v)?)
+            } else if key == "signatures" {
+                if let Some(_) = seen.signatures {
+                    seen.duplicate = Some(string.from(key))
+                }
+                let mut sigs: List[RawSignature] = list.new()
+                std.json.list_of(mut sigs, input, mut v, read_raw_signature)?
+                seen.signatures = Some(take sigs)
+            } else {
+                std.json.skip_value(input, mut v)?
+            }
+            Ok(())
+        },
+    )
+}
+
+fn read_raw_signature(s: String, mut c: std.json.Cursor) -> Result[RawSignature, std.json.Error] {
+    let seed = RawSignature(key_id: None, sig: None, duplicate: None)
+    std.json.record_of(
+        s,
+        mut c,
+        take seed,
+        fn(
+            key: String,
+            input: String,
+            mut v: std.json.Cursor,
+            mut r: RawSignature,
+        ) -> Result[(), std.json.Error] {
+            if key == "keyid" {
+                if r.key_id != None {
+                    r.duplicate = Some(string.from(key))
+                }
+                r.key_id = Some(read_text(input, mut v)?)
+            } else if key == "sig" {
+                if r.sig != None {
+                    r.duplicate = Some(string.from(key))
+                }
+                r.sig = Some(read_text(input, mut v)?)
+            } else {
+                std.json.skip_value(input, mut v)?
+            }
+            Ok(())
+        },
+    )
+}

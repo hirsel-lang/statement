@@ -1,0 +1,343 @@
+fn check(ok: bool, message: String) -> Result[(), String] {
+    if ok {
+        Ok(())
+    } else {
+        Error(string.from(message))
+    }
+}
+
+pub fn hex(s: String) -> Bytes {
+    let mut out: Bytes = list.new()
+    assert(std.hex.decode(mut out, string.as_bytes(s)))
+    take out
+}
+
+pub fn parse(json: String) -> envelope.Envelope {
+    match envelope.parse_json(string.as_bytes(json), envelope.defaults()) {
+        Ok(take e) => take e,
+        Error(_) => fail("vector envelope did not parse"),
+    }
+}
+
+pub fn ed(id: String, pk_hex: String) -> envelope.Key {
+    envelope.Key(id: string.from(id), public_key: Ed25519(hex(pk_hex)))
+}
+
+fn roots() -> List[envelope.Key] {
+    let mut ring: List[envelope.Key] = list.new()
+    list.push(mut ring, ed("root1", vectors.PK_ROOT1))
+    list.push(mut ring, ed("root2", vectors.PK_ROOT2))
+    list.push(mut ring, ed("root3", vectors.PK_ROOT3))
+    take ring
+}
+
+fn verified(env: envelope.Envelope, ring: List[envelope.Key], t: u64) -> Option[List[String]] {
+    match envelope.verify_threshold(env, ring, t, envelope.defaults()) {
+        Ok(take v) => {
+            let envelope.Verified(payload_type: _, payload: _, key_ids: ids) = take v
+            Some(take ids)
+        },
+        Error(_) => None,
+    }
+}
+
+fn not_met(env: envelope.Envelope, ring: List[envelope.Key], t: u64, got: u64) -> bool {
+    if let Error(
+        ThresholdNotMet(verified: n, required: r),
+    ) = envelope.verify_threshold(env, ring, t, envelope.defaults()) {
+        n == got && r == t
+    } else {
+        false
+    }
+}
+
+// DSSE protocol.md test vector, byte for byte as printed there, under its P-256 key.
+@test
+fn dsse_spec_p256_vector_verifies() -> Result[(), String] {
+    let json =
+        "{\"payload\": \"aGVsbG8gd29ybGQ=\",\n \"payloadType\": \"http://example.com/HelloWorld\",\n \"signatures\": [{\"sig\": \"A3JqsQGtVsJ2O2xqrI5IcnXip5GToJ3F+FnZ+O88SjtR6rDAajabZKciJTfUiHqJPcIAriEGAHTVeCUjW2JIZA==\"}]}"
+    let env = parse(json)
+    let mut ring: List[envelope.Key] = list.new()
+    list.push(
+        mut ring,
+        envelope.Key(id: "spec", public_key: EcdsaP256(hex(vectors.DSSE_SPEC_P256_KEY))),
+    )
+    let Ok(v) = envelope.verify_threshold(env, ring, 1, envelope.defaults()) else {
+        return Error("spec vector refused")
+    }
+    check(
+        v.payload == b"hello world" && v.payload_type == "http://example.com/HelloWorld",
+        "payload",
+    )
+}
+
+// RFC 8032 section 7.1 TEST 1-3, and TEST 2 with one signature bit flipped.
+@test
+fn rfc8032_vectors_verify_in_argument_order() -> Result[(), String] {
+    check(
+        envelope.verify_signature(
+            Ed25519(hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")),
+            b"",
+            hex(
+                "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+            ),
+        ),
+        "TEST 1",
+    )?
+    check(
+        envelope.verify_signature(
+            Ed25519(hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")),
+            [0x72u8],
+            hex(
+                "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+            ),
+        ),
+        "TEST 2",
+    )?
+    check(
+        envelope.verify_signature(
+            Ed25519(hex("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025")),
+            [0xafu8, 0x82],
+            hex(
+                "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a",
+            ),
+        ),
+        "TEST 3",
+    )?
+    check(
+        !envelope.verify_signature(
+            Ed25519(hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")),
+            [0x72u8],
+            hex(
+                "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c01",
+            ),
+        ),
+        "flipped bit accepted",
+    )
+}
+
+@test
+fn two_distinct_keys_meet_threshold_two() -> Result[(), String] {
+    let Some(ids) = verified(parse(vectors.HELLO_ROOT12), roots(), 2) else {
+        return Error("root1 + root2 refused")
+    }
+    check(list.len(ids) == 2 && ids[0] == "root1" && ids[1] == "root2", "reported key ids")
+}
+
+// One key signing twice, under its own hint and with no hint, or with its signature
+// relabelled as another key's, is one key.
+@test
+fn one_key_never_counts_twice() -> Result[(), String] {
+    check(not_met(parse(vectors.HELLO_ROOT1_TWICE), roots(), 2, 1), "same key twice met 2")?
+    check(not_met(parse(vectors.HELLO_ROOT1_AS_TWO_IDS), roots(), 2, 1), "relabelled sig met 2")?
+    let mut ring = roots()
+    list.push(mut ring, ed("root1-alias", vectors.PK_ROOT1))
+    if let Error(
+        DuplicateKey(id),
+    ) = envelope.verify_threshold(parse(vectors.HELLO_ROOT1_TWICE), ring, 2, envelope.defaults()) {
+        check(id == "root1-alias", "duplicate key named")
+    } else {
+        Error("one public key under two ids was accepted")
+    }
+}
+
+// PAE binds the payload type, and a signature over bare type || body is not a DSSE
+// signature.
+@test
+fn signatures_cover_pae_only() -> Result[(), String] {
+    check(not_met(parse(vectors.HELLO_TYPE_SWAP), roots(), 1, 0), "type swap verified")?
+    check(not_met(parse(vectors.HELLO_NO_PAE), roots(), 1, 0), "non-PAE signature verified")?
+    let Some(ids) = verified(parse(vectors.HELLO_NO_KEYID), roots(), 1) else {
+        return Error("unhinted signature refused")
+    }
+    check(list.len(ids) == 1 && ids[0] == "root2", "unhinted signature found its key")
+}
+
+// DSSE verifiers must accept URL-safe and unpadded base64.
+@test
+fn url_safe_unpadded_base64_verifies() -> Result[(), String] {
+    let env = parse(vectors.HELLO_URLSAFE)
+    check(env.payload == b"hello world", "payload decoded")?
+    check(option.is_some(verified(env, roots(), 1)), "url-safe signature refused")
+}
+
+@test
+fn thresholds_outside_the_keyring_are_refused() -> Result[(), String] {
+    let env = parse(vectors.HELLO_ROOT12)
+    if let Error(
+        InvalidThreshold(0),
+    ) = envelope.verify_threshold(env, roots(), 0, envelope.defaults()) {} else {
+        return Error("threshold 0 accepted")
+    }
+    if let Error(
+        InvalidThreshold(4),
+    ) = envelope.verify_threshold(env, roots(), 4, envelope.defaults()) {} else {
+        return Error("threshold above keyring accepted")
+    }
+    Ok(())
+}
+
+fn refused(json: String, limits: envelope.Limits) -> Option[envelope.ParseError] {
+    match envelope.parse_json(string.as_bytes(json), limits) {
+        Ok(_) => None,
+        Error(take e) => Some(take e),
+    }
+}
+
+@test
+fn malformed_envelopes_are_refused() -> Result[(), String] {
+    let d = envelope.defaults()
+    if let Some(
+        NoSignatures,
+    ) = refused("{\"payloadType\":\"t\",\"payload\":\"\",\"signatures\":[]}", d) {} else {
+        return Error("empty signatures")
+    }
+    if let Some(
+        MissingField(f),
+    ) = refused("{\"payload\":\"\",\"signatures\":[{\"sig\":\"\"}]}", d) {
+        check(f == "payloadType", "missing payloadType named")?
+    } else {
+        return Error("missing payloadType")
+    }
+    if let Some(
+        MissingField(f),
+    ) = refused("{\"payloadType\":\"t\",\"payload\":\"\",\"signatures\":[{\"keyid\":\"k\"}]}", d) {
+        check(f == "sig", "missing sig named")?
+    } else {
+        return Error("missing sig")
+    }
+    if let Some(
+        DuplicateField(f),
+    ) = refused(
+        "{\"payloadType\":\"t\",\"payload\":\"YQ==\",\"payload\":\"Yg==\",\"signatures\":[{\"sig\":\"\"}]}",
+        d,
+    ) {
+        check(f == "payload", "duplicate payload named")?
+    } else {
+        return Error("duplicate payload")
+    }
+    if let Some(
+        BadBase64(_),
+    ) = refused(
+        "{\"payloadType\":\"t\",\"payload\":\"YQ= =\",\"signatures\":[{\"sig\":\"\"}]}",
+        d,
+    ) {} else {
+        return Error("base64 with a space")
+    }
+    if let Some(
+        BadBase64(_),
+    ) = refused(
+        "{\"payloadType\":\"t\",\"payload\":\"YR==\",\"signatures\":[{\"sig\":\"\"}]}",
+        d,
+    ) {} else {
+        return Error("base64 with nonzero pad bits")
+    }
+    if let Some(
+        BadBase64(_),
+    ) = refused(
+        "{\"payloadType\":\"t\",\"payload\":\"a+b_\",\"signatures\":[{\"sig\":\"\"}]}",
+        d,
+    ) {} else {
+        return Error("base64 mixing alphabets")
+    }
+    if let Some(NotObject) = refused("[1]", d) {} else {
+        return Error("array envelope")
+    }
+    if let Some(
+        Syntax(_),
+    ) = refused(
+        "{\"payloadType\":\"t\",\"payload\":\"\",\"signatures\":[{\"sig\":\"\"}],}",
+        d,
+    ) {} else {
+        return Error("trailing comma")
+    }
+    if let Some(
+        Syntax(_),
+    ) = refused("{\"payloadType\":1,\"payload\":\"\",\"signatures\":[{\"sig\":\"\"}]}", d) {} else {
+        return Error("numeric payloadType")
+    }
+    let Some(
+        _,
+    ) = refused(
+        "{\"payloadType\":\"t\",\"payload\":\"\",\"signatures\":[{\"sig\":\"\"}],\"x\":[{}]}",
+        d,
+    ) else {
+        return Ok(())
+    }
+    Error("unknown member was not ignored")
+}
+
+@test
+fn invalid_utf8_is_refused() -> Result[(), String] {
+    let mut b: Bytes = list.new()
+    list.append(mut b, b"{\"payloadType\":\"")
+    list.push(mut b, 0xffu8)
+    list.append(mut b, b"\",\"payload\":\"\",\"signatures\":[{\"sig\":\"\"}]}")
+    if let Error(NotUtf8) = envelope.parse_json(b, envelope.defaults()) {
+        Ok(())
+    } else {
+        Error("invalid UTF-8 accepted")
+    }
+}
+
+@test
+fn limits_bound_envelope_payload_and_signatures() -> Result[(), String] {
+    let mut small = envelope.defaults()
+    small.max_envelope_bytes = string.byte_len(vectors.HELLO_ROOT12) - 1
+    if let Some(EnvelopeTooLarge(_)) = refused(vectors.HELLO_ROOT12, small) {} else {
+        return Error("oversized envelope")
+    }
+    let mut small = envelope.defaults()
+    small.max_payload_bytes = 10
+    if let Some(PayloadTooLarge(11)) = refused(vectors.HELLO_ROOT12, small) {} else {
+        return Error("oversized payload")
+    }
+    let mut small = envelope.defaults()
+    small.max_signatures = 1
+    if let Some(TooManySignatures(2)) = refused(vectors.HELLO_ROOT12, small) {} else {
+        return Error("too many signatures")
+    }
+    let env = parse(vectors.HELLO_ROOT12)
+    if let Error(
+        SignaturesOverLimit(2),
+    ) = envelope.verify_threshold(env, roots(), 1, small) {} else {
+        return Error("verifier ignored max_signatures")
+    }
+    Ok(())
+}
+
+// Writing and reading back is the identity on every vector envelope.
+@test
+fn to_json_round_trips() -> Result[(), String] {
+    for json in [
+        vectors.HELLO_ROOT12,
+        vectors.HELLO_NO_KEYID,
+        vectors.HELLO_URLSAFE,
+        vectors.STMT_ROOT12,
+        vectors.DEL_RELEASE,
+    ] {
+        let env = parse(json)
+        let again = parse(envelope.to_json(env))
+        check(again == env, "round trip changed the envelope")?
+        check(envelope.to_json(again) == envelope.to_json(env), "writer not stable")?
+    }
+    Ok(())
+}
+
+@test
+fn verify_ed25519_returns_the_signed_payload() -> Result[(), String] {
+    let env = parse(vectors.HELLO_ROOT12)
+    let Ok(
+        payload,
+    ) = envelope.verify_ed25519(env, hex(vectors.PK_ROOT2), envelope.defaults()) else {
+        return Error("root2 refused")
+    }
+    check(payload == b"hello world", "payload")?
+    if let Error(
+        ThresholdNotMet(verified: 0, required: 1),
+    ) = envelope.verify_ed25519(env, hex(vectors.PK_ROOT3), envelope.defaults()) {
+        Ok(())
+    } else {
+        Error("an unsigned key verified")
+    }
+}

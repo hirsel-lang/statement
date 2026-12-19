@@ -1,0 +1,54 @@
+//! DSSE pre-authentication encoding and length-framed domain separation.
+
+/// DSSE v1 PAE: `"DSSEv1" SP LEN(type) SP type SP LEN(body) SP body`, each LEN the
+/// ASCII decimal byte length with no leading zeros. This is the exact message a DSSE
+/// signature covers.
+pub fn encode(payload_type: String, payload: Bytes) -> Bytes {
+    let t = string.as_bytes(payload_type)
+    let mut out: Bytes = list.with_capacity(list.len(t) + list.len(payload) + 48)
+    list.append(mut out, b"DSSEv1 ")
+    push_decimal(mut out, list.len(t))
+    list.push(mut out, b' ')
+    list.append(mut out, t)
+    list.push(mut out, b' ')
+    push_decimal(mut out, list.len(payload))
+    list.push(mut out, b' ')
+    list.append(mut out, payload)
+    take out
+}
+
+/// The tag that opens every `domain_separate` message.
+pub const FRAME_TAG: String = "hirsel.statement.domain.v1"
+
+/// Unambiguous framing of `domain` and `parts`: the tag, then `be64(len(domain)) domain`,
+/// then `be64(count)`, then `be64(len(part)) part` for each part. Every length is fixed
+/// width, so two different (domain, parts) inputs never produce the same bytes.
+pub fn domain_separate(domain: String, parts: List[Bytes]) -> Bytes {
+    let mut size = string.byte_len(FRAME_TAG) + 1 + 16 + string.byte_len(domain)
+    for p in parts {
+        size += 8 + list.len(p)
+    }
+    let mut out: Bytes = list.with_capacity(size)
+    list.append(mut out, string.as_bytes(FRAME_TAG))
+    list.push(mut out, 0u8)
+    push_be64(mut out, string.byte_len(domain))
+    list.append(mut out, string.as_bytes(domain))
+    push_be64(mut out, list.len(parts))
+    for p in parts {
+        push_be64(mut out, list.len(p))
+        list.append(mut out, p)
+    }
+    take out
+}
+
+fn push_be64(mut out: Bytes, n: u64) {
+    let mut shift: u64 = 64
+    while shift > 0 {
+        shift -= 8
+        list.push(mut out, int.narrow((n >> shift) & 255))
+    }
+}
+
+fn push_decimal(mut out: Bytes, n: u64) {
+    list.append(mut out, string.as_bytes("\(n)"))
+}

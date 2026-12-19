@@ -1,0 +1,775 @@
+//! Delegated Ed25519 trust: a pinned root role delegates scoped authority through a
+//! bounded chain of signed role documents. Every link needs a threshold of distinct
+//! live keys, may only narrow scopes, must not be expired at the caller's `now_unix_s`,
+//! and must not roll back below the caller's checkpoints. Nothing reads a clock.
+
+/// The DSSE payload type of a root document.
+pub const ROOT_PAYLOAD_TYPE: String = "application/vnd.hirsel.trust-root+json"
+
+/// The DSSE payload type of a delegation document.
+pub const DELEGATION_PAYLOAD_TYPE: String = "application/vnd.hirsel.delegation+json"
+
+/// The `_type` of a root document.
+pub const ROOT_TYPE: String = "https://hirsel.ai/statement/root/v1"
+
+/// The `_type` of a delegation document.
+pub const DELEGATION_TYPE: String = "https://hirsel.ai/statement/delegation/v1"
+
+/// The root role's name.
+pub const ROOT_ROLE: String = "root"
+
+/// A key identifier: a name chosen by the document that lists the key.
+pub type KeyId = String
+
+/// A key trusted by a role. It signs only for scopes within `scopes` and only while
+/// `now_unix_s < expires_unix_s`.
+pub type TrustedKey {
+    id: KeyId,
+    public_key_ed25519: Bytes,
+    scopes: List[String],
+    expires_unix_s: u64,
+}
+
+/// A role: `threshold` distinct keys of `key_ids` must sign, and the role's authority is
+/// `allowed_scopes`.
+pub type Role {
+    name: String,
+    threshold: u64,
+    key_ids: List[KeyId],
+    allowed_scopes: List[String],
+}
+
+/// The pinned root: its role, keys, version, expiry, the Ed25519 public keys it revokes
+/// throughout the chain, and the SHA-256 of the document it was read from.
+pub type TrustRoot {
+    role: Role,
+    keys: List[TrustedKey],
+    sequence: u64,
+    expires_unix_s: u64,
+    revoked: List[Bytes],
+    digest: Bytes,
+}
+
+/// One verified delegation document. `delegator` names the role that must sign it.
+pub type Delegation {
+    delegator: String,
+    role: Role,
+    keys: List[TrustedKey],
+    sequence: u64,
+    expires_unix_s: u64,
+    digest: Bytes,
+}
+
+/// Signed delegation envelopes, outermost (signed by the root role) first. The last
+/// link's role signs the statement.
+pub type DelegationChain {
+    links: List[envelope.Envelope],
+}
+
+/// The highest version of a role the caller has accepted: its sequence and the SHA-256
+/// of that version's document.
+pub type Checkpoint {
+    role: String,
+    sequence: u64,
+    digest: Bytes,
+}
+
+/// A statement accepted through a chain: the verified payload, the role that signed it,
+/// the ids of the distinct keys that met its threshold, and the checkpoints observed for
+/// the root and every link, to be stored as the next floors.
+pub type Delegated {
+    payload_type: String,
+    payload: Bytes,
+    role: String,
+    key_ids: List[KeyId],
+    checkpoints: List[Checkpoint],
+}
+
+/// Why trust was refused.
+/// - Envelope, Document: a link or root envelope, or its JSON, is malformed.
+/// - WrongPayloadType: a document has the wrong DSSE type, or a statement claims a
+///   trust document type.
+/// - BadScope: a scope pattern is empty, has `*` anywhere but last, or has a control byte.
+/// - BadThreshold: zero, or more than the role's keys.
+/// - DuplicateKey, BadKey: a role lists one key id or public key twice, or a weak key.
+/// - Revoked: a delegation lists a key the root revoked.
+/// - ScopeEscalation: a delegation's scope is not within its delegator's scopes.
+/// - ScopeDenied: the signing role's scopes do not cover `required_scope`.
+/// - Expired: the root or a delegation has expired at `now_unix_s`.
+/// - ThresholdNotMet: fewer than `threshold` distinct live, in-scope keys signed.
+/// - WrongDelegator: a link does not name the role that signs it.
+/// - Cycle: a role name repeats along the chain.
+/// - TooDeep: more links than `max_delegation_depth`.
+/// - Rollback: a sequence is below its checkpoint.
+/// - Equivocation: a sequence equals its checkpoint with a different document.
+/// - BadRotation: a new root's sequence is not the current one plus one.
+pub type Error =
+    Envelope(envelope.ParseError)
+    | Document(String)
+    | WrongPayloadType(String)
+    | BadScope(String)
+    | BadThreshold(String)
+    | DuplicateKey(String)
+    | BadKey(String)
+    | Revoked(String)
+    | ScopeEscalation(String)
+    | ScopeDenied(String)
+    | Expired(String)
+    | ThresholdNotMet(role: String, verified: u64, required: u64)
+    | WrongDelegator(String)
+    | Cycle(String)
+    | TooDeep(u64)
+    | Rollback(role: String, sequence: u64, floor: u64)
+    | Equivocation(String)
+    | BadRotation(u64)
+
+// ---------------------------------------------------------------------------------
+// Scope patterns
+
+/// A scope pattern is a non-empty string of printable ASCII. A final `*` makes it a
+/// prefix pattern: `release/*` names every scope that starts with `release/`, and `*`
+/// names every scope. No other byte is special.
+pub fn valid_scope(pattern: String) -> bool {
+    let b = string.as_bytes(pattern)
+    let n = list.len(b)
+    if n == 0 {
+        return false
+    }
+    for i in 0 .. n {
+        if b[i] < 33u8 || b[i] > 126u8 || (b[i] == b'*' && i + 1 != n) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether every scope `child` names is also named by `parent`. A concrete child is
+/// within a parent equal to it or a prefix pattern it starts with. A prefix pattern
+/// child is within only a prefix pattern whose prefix starts its own.
+pub fn scope_within(child: String, parent: String) -> bool {
+    let c = string.as_bytes(child)
+    let p = string.as_bytes(parent)
+    let p_star = list.len(p) > 0 && p[list.len(p) - 1] == b'*'
+    if !p_star {
+        return c == p
+    }
+    let prefix = list.slice(p, 0, list.len(p) - 1)
+    list.len(c) >= list.len(prefix) && list.slice(c, 0, list.len(prefix)) == prefix
+}
+
+fn within_any(child: String, parents: List[String]) -> bool {
+    for p in parents {
+        if scope_within(child, p) {
+            return true
+        }
+    }
+    false
+}
+
+fn all_within(children: List[String], parents: List[String]) -> bool {
+    for c in children {
+        if !within_any(c, parents) {
+            return false
+        }
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------------
+// Documents
+
+type Seen {
+    doc_type: Option[String],
+    role: Option[String],
+    delegator: Option[String],
+    sequence: Option[u64],
+    expires: Option[u64],
+    threshold: Option[u64],
+    scopes: Option[List[String]],
+    keys: Option[List[RawKey]],
+    revoked: Option[List[String]],
+    problem: Option[String],
+}
+
+type RawKey {
+    id: Option[String],
+    public_key: Option[String],
+    scopes: Option[List[String]],
+    expires: Option[u64],
+    problem: Option[String],
+}
+
+type Parsed {
+    doc_type: String,
+    delegator: String,
+    role: Role,
+    keys: List[TrustedKey],
+    sequence: u64,
+    expires_unix_s: u64,
+    revoked: List[Bytes],
+    digest: Bytes,
+}
+
+fn digest_of(payload: Bytes) -> Bytes {
+    clone(bytebuf.view_inline(sha256.hash(payload), 0, 32))
+}
+
+fn text_list(s: String, mut c: std.json.Cursor) -> Result[List[String], std.json.Error] {
+    let mut out: List[String] = list.new()
+    std.json.list_of(mut out, s, mut c, envelope.read_text)?
+    Ok(take out)
+}
+
+fn note(mut problem: Option[String], key: String, seen: bool) {
+    if seen {
+        if let None = problem {
+            problem = Some("duplicate member \(key)")
+        }
+    }
+}
+
+fn read_key(s: String, mut c: std.json.Cursor) -> Result[RawKey, std.json.Error] {
+    let seed = RawKey(id: None, public_key: None, scopes: None, expires: None, problem: None)
+    std.json.record_of(
+        s,
+        mut c,
+        take seed,
+        fn(
+            key: String,
+            input: String,
+            mut v: std.json.Cursor,
+            mut r: RawKey,
+        ) -> Result[(), std.json.Error] {
+            if key == "keyid" {
+                note(mut r.problem, key, option.is_some(r.id))
+                r.id = Some(envelope.read_text(input, mut v)?)
+            } else if key == "ed25519" {
+                note(mut r.problem, key, option.is_some(r.public_key))
+                r.public_key = Some(envelope.read_text(input, mut v)?)
+            } else if key == "scopes" {
+                note(mut r.problem, key, option.is_some(r.scopes))
+                r.scopes = Some(text_list(input, mut v)?)
+            } else if key == "expires" {
+                note(mut r.problem, key, option.is_some(r.expires))
+                r.expires = Some(std.json.read_u64(input, mut v)?)
+            } else {
+                if let None = r.problem {
+                    r.problem = Some("unknown key member \(key)")
+                }
+                std.json.skip_value(input, mut v)?
+            }
+            Ok(())
+        },
+    )
+}
+
+fn read_seen(s: String, mut c: std.json.Cursor) -> Result[Seen, std.json.Error] {
+    let seed = Seen(
+        doc_type: None,
+        role: None,
+        delegator: None,
+        sequence: None,
+        expires: None,
+        threshold: None,
+        scopes: None,
+        keys: None,
+        revoked: None,
+        problem: None,
+    )
+    std.json.record_of(
+        s,
+        mut c,
+        take seed,
+        fn(
+            key: String,
+            input: String,
+            mut v: std.json.Cursor,
+            mut d: Seen,
+        ) -> Result[(), std.json.Error] {
+            if key == "_type" {
+                note(mut d.problem, key, option.is_some(d.doc_type))
+                d.doc_type = Some(envelope.read_text(input, mut v)?)
+            } else if key == "role" {
+                note(mut d.problem, key, option.is_some(d.role))
+                d.role = Some(envelope.read_text(input, mut v)?)
+            } else if key == "delegator" {
+                note(mut d.problem, key, option.is_some(d.delegator))
+                d.delegator = Some(envelope.read_text(input, mut v)?)
+            } else if key == "sequence" {
+                note(mut d.problem, key, option.is_some(d.sequence))
+                d.sequence = Some(std.json.read_u64(input, mut v)?)
+            } else if key == "expires" {
+                note(mut d.problem, key, option.is_some(d.expires))
+                d.expires = Some(std.json.read_u64(input, mut v)?)
+            } else if key == "threshold" {
+                note(mut d.problem, key, option.is_some(d.threshold))
+                d.threshold = Some(std.json.read_u64(input, mut v)?)
+            } else if key == "scopes" {
+                note(mut d.problem, key, option.is_some(d.scopes))
+                d.scopes = Some(text_list(input, mut v)?)
+            } else if key == "keys" {
+                note(mut d.problem, key, option.is_some(d.keys))
+                let mut keys: List[RawKey] = list.new()
+                std.json.list_of(mut keys, input, mut v, read_key)?
+                d.keys = Some(take keys)
+            } else if key == "revoked" {
+                note(mut d.problem, key, option.is_some(d.revoked))
+                d.revoked = Some(text_list(input, mut v)?)
+            } else {
+                if let None = d.problem {
+                    d.problem = Some("unknown member \(key)")
+                }
+                std.json.skip_value(input, mut v)?
+            }
+            Ok(())
+        },
+    )
+}
+
+fn check_scopes(scopes: List[String]) -> Result[(), Error] {
+    if list.is_empty(scopes) {
+        return Error(BadScope(""))
+    }
+    for s in scopes {
+        if !valid_scope(s) {
+            return Error(BadScope(clone(s)))
+        }
+    }
+    Ok(())
+}
+
+fn decode_key(text: String) -> Result[Bytes, ()] {
+    let pk = envelope.decode_base64(string.as_bytes(text))?
+    if ed25519.weak_point(pk) {
+        return Error(())
+    }
+    Ok(take pk)
+}
+
+/// Parses a trust document. Trust documents are strict: unknown or repeated members,
+/// missing members, invalid scopes, repeated key ids or public keys, weak keys and
+/// thresholds outside 1 ..= keys are refused. `revoked` is allowed only in a root.
+fn parse_document(payload: Bytes, root: bool, limits: envelope.Limits) -> Result[Parsed, Error] {
+    if list.len(payload) > limits.max_payload_bytes {
+        return Error(Envelope(PayloadTooLarge(list.len(payload))))
+    }
+    let Some(text) = string.view_utf8(payload) else {
+        return Error(Document("not UTF-8"))
+    }
+    let seen = match std.json.decode(text, read_seen) {
+        Ok(take s) => take s,
+        Error(_) => return Error(Document("not a JSON object of the document schema")),
+    }
+    let Seen(
+        doc_type: doc_type,
+        role: role,
+        delegator: delegator,
+        sequence: sequence,
+        expires: expires,
+        threshold: threshold,
+        scopes: scopes,
+        keys: raw_keys,
+        revoked: revoked_text,
+        problem: problem,
+    ) = take seen
+    if let Some(take p) = problem {
+        return Error(Document(take p))
+    }
+    let Some(take doc_type) = doc_type else {
+        return Error(Document("missing _type"))
+    }
+    let wanted = if root {
+        ROOT_TYPE
+    } else {
+        DELEGATION_TYPE
+    }
+    if doc_type != wanted {
+        return Error(Document("wrong _type"))
+    }
+    let (role, delegator) = if root {
+        if option.is_some(role) || option.is_some(delegator) {
+            return Error(Document("a root names no role or delegator"))
+        }
+        (string.from(ROOT_ROLE), string.from(ROOT_ROLE))
+    } else {
+        let Some(take r) = role else {
+            return Error(Document("missing role"))
+        }
+        let Some(take d) = delegator else {
+            return Error(Document("missing delegator"))
+        }
+        if option.is_some(revoked_text) {
+            return Error(Document("only a root revokes keys"))
+        }
+        (take r, take d)
+    }
+    if string.byte_len(role) == 0 {
+        return Error(Document("empty role"))
+    }
+    let Some(sequence) = sequence else {
+        return Error(Document("missing sequence"))
+    }
+    let Some(expires) = expires else {
+        return Error(Document("missing expires"))
+    }
+    let Some(threshold) = threshold else {
+        return Error(Document("missing threshold"))
+    }
+    let Some(take scopes) = scopes else {
+        return Error(Document("missing scopes"))
+    }
+    check_scopes(scopes)?
+    let Some(take raw_keys) = raw_keys else {
+        return Error(Document("missing keys"))
+    }
+    let mut keys: List[TrustedKey] = list.with_capacity(list.len(raw_keys))
+    let mut key_ids: List[KeyId] = list.with_capacity(list.len(raw_keys))
+    for k in raw_keys {
+        if let Some(p) = k.problem {
+            return Error(Document(clone(p)))
+        }
+        let Some(id) = k.id else {
+            return Error(Document("key without keyid"))
+        }
+        let Some(pk_text) = k.public_key else {
+            return Error(Document("key without ed25519"))
+        }
+        let Some(key_scopes) = k.scopes else {
+            return Error(Document("key without scopes"))
+        }
+        let Some(key_expires) = k.expires else {
+            return Error(Document("key without expires"))
+        }
+        if string.byte_len(id) == 0 {
+            return Error(BadKey(""))
+        }
+        let Ok(pk) = decode_key(pk_text) else {
+            return Error(BadKey(clone(id)))
+        }
+        check_scopes(key_scopes)?
+        for other in keys {
+            if other.id == id || other.public_key_ed25519 == pk {
+                return Error(DuplicateKey(clone(id)))
+            }
+        }
+        list.push(mut key_ids, clone(id))
+        list.push(
+            mut keys,
+            TrustedKey(
+                id: clone(id),
+                public_key_ed25519: take pk,
+                scopes: clone(key_scopes),
+                expires_unix_s: key_expires,
+            ),
+        )
+    }
+    if threshold == 0 || threshold > list.len(keys) {
+        return Error(BadThreshold(clone(role)))
+    }
+    let mut revoked: List[Bytes] = list.new()
+    if let Some(take texts) = revoked_text {
+        for t in texts {
+            let Ok(pk) = envelope.decode_base64(string.as_bytes(t)) else {
+                return Error(Document("revoked entry is not base64"))
+            }
+            if list.len(pk) != 32 {
+                return Error(Document("revoked entry is not an Ed25519 key"))
+            }
+            list.push(mut revoked, take pk)
+        }
+    }
+    Ok(Parsed(
+        doc_type: take doc_type,
+        delegator: take delegator,
+        role: Role(
+            name: take role,
+            threshold: threshold,
+            key_ids: take key_ids,
+            allowed_scopes: take scopes,
+        ),
+        keys: take keys,
+        sequence: sequence,
+        expires_unix_s: expires,
+        revoked: take revoked,
+        digest: digest_of(payload),
+    ))
+}
+
+fn into_root(take p: Parsed) -> TrustRoot {
+    let Parsed(
+        doc_type: _,
+        delegator: _,
+        role: role,
+        keys: keys,
+        sequence: sequence,
+        expires_unix_s: expires_unix_s,
+        revoked: revoked,
+        digest: digest,
+    ) = take p
+    TrustRoot(
+        role: take role,
+        keys: take keys,
+        sequence: sequence,
+        expires_unix_s: expires_unix_s,
+        revoked: take revoked,
+        digest: take digest,
+    )
+}
+
+/// Reads a root document the caller already trusts, for example one compiled into the
+/// program. Nothing is verified but its shape.
+pub fn parse_root(payload: Bytes, limits: envelope.Limits) -> Result[TrustRoot, Error] {
+    Ok(into_root(parse_document(payload, true, limits)?))
+}
+
+/// Reads a delegation document. Nothing is verified but its shape.
+pub fn parse_delegation(payload: Bytes, limits: envelope.Limits) -> Result[Delegation, Error] {
+    let Parsed(
+        doc_type: _,
+        delegator: delegator,
+        role: role,
+        keys: keys,
+        sequence: sequence,
+        expires_unix_s: expires_unix_s,
+        revoked: _,
+        digest: digest,
+    ) = parse_document(payload, false, limits)?
+    Ok(Delegation(
+        delegator: take delegator,
+        role: take role,
+        keys: take keys,
+        sequence: sequence,
+        expires_unix_s: expires_unix_s,
+        digest: take digest,
+    ))
+}
+
+// ---------------------------------------------------------------------------------
+// Verification
+
+fn is_revoked(revoked: List[Bytes], pk: Bytes) -> bool {
+    for r in revoked {
+        if r == pk {
+            return true
+        }
+    }
+    false
+}
+
+/// The keys of `keys` that may sign for every pattern of `needed`: unexpired at
+/// `now_unix_s`, not revoked, and with scopes that cover each needed pattern.
+fn eligible(
+    keys: List[TrustedKey],
+    revoked: List[Bytes],
+    needed: List[String],
+    now_unix_s: u64,
+) -> List[envelope.Key] {
+    let mut out: List[envelope.Key] = list.new()
+    for k in keys {
+        if now_unix_s < k.expires_unix_s
+            && !is_revoked(revoked, k.public_key_ed25519)
+            && all_within(needed, k.scopes) {
+            list.push(
+                mut out,
+                envelope.Key(id: clone(k.id), public_key: Ed25519(clone(k.public_key_ed25519))),
+            )
+        }
+    }
+    take out
+}
+
+/// Checks that `env` carries `threshold` signatures from distinct eligible keys of a
+/// role, and returns the verified payload with the ids of those keys.
+fn signed_by(
+    env: envelope.Envelope,
+    role: Role,
+    keys: List[TrustedKey],
+    revoked: List[Bytes],
+    needed: List[String],
+    now_unix_s: u64,
+    limits: envelope.Limits,
+) -> Result[envelope.Verified, Error] {
+    let ring = eligible(keys, revoked, needed, now_unix_s)
+    if list.len(ring) < role.threshold {
+        return Error(ThresholdNotMet(role: clone(role.name), verified: 0, required: role.threshold))
+    }
+    match envelope.verify_threshold(env, ring, role.threshold, limits) {
+        Ok(take v) => Ok(take v),
+        Error(ThresholdNotMet(verified: n, required: t)) => {
+            Error(ThresholdNotMet(role: clone(role.name), verified: n, required: t))
+        },
+        Error(DuplicateKey(id)) => Error(DuplicateKey(take id)),
+        Error(BadKey(id)) => Error(BadKey(take id)),
+        Error(PayloadOverLimit(n)) => Error(Envelope(PayloadTooLarge(n))),
+        Error(SignaturesOverLimit(n)) => Error(Envelope(TooManySignatures(n))),
+        Error(InvalidThreshold(t)) => Error(BadThreshold(clone(role.name))),
+    }
+}
+
+fn check_floor(
+    floors: List[Checkpoint],
+    role: String,
+    sequence: u64,
+    digest: Bytes,
+) -> Result[(), Error] {
+    for f in floors {
+        if f.role == role {
+            if sequence < f.sequence {
+                return Error(Rollback(role: clone(role), sequence: sequence, floor: f.sequence))
+            }
+            if sequence == f.sequence && digest != f.digest {
+                return Error(Equivocation(clone(role)))
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Accepts `env` as a statement for `required_scope` through `chain` from `root`.
+///
+/// The root must be unexpired and not below its checkpoint. Each link must be a
+/// delegation document signed by `threshold` distinct keys of the role it names as its
+/// delegator (which must be the previous role), keys that are unexpired, unrevoked and
+/// scoped to cover every scope the link grants. A link's scopes must lie within its
+/// delegator's scopes, it must be unexpired, its role new to the chain, and its
+/// sequence not below its checkpoint (an equal sequence must have the same digest).
+/// Finally `env` must be signed by a threshold of the last role's keys whose scopes,
+/// like the role's, cover `required_scope`. Checkpoints in `floors` are matched by role
+/// name; the result carries the checkpoints to store next.
+pub fn verify_delegated(
+    env: envelope.Envelope,
+    root: TrustRoot,
+    chain: DelegationChain,
+    required_scope: String,
+    now_unix_s: u64,
+    floors: List[Checkpoint],
+    limits: envelope.Limits,
+) -> Result[Delegated, Error] {
+    if !valid_scope(required_scope) {
+        return Error(BadScope(clone(required_scope)))
+    }
+    if list.len(chain.links) > limits.max_delegation_depth {
+        return Error(TooDeep(list.len(chain.links)))
+    }
+    if env.payload_type == ROOT_PAYLOAD_TYPE || env.payload_type == DELEGATION_PAYLOAD_TYPE {
+        return Error(WrongPayloadType(clone(env.payload_type)))
+    }
+    if now_unix_s >= root.expires_unix_s {
+        return Error(Expired(string.from(ROOT_ROLE)))
+    }
+    check_floor(floors, ROOT_ROLE, root.sequence, root.digest)?
+    let mut checkpoints: List[Checkpoint] = list.new()
+    list.push(
+        mut checkpoints,
+        Checkpoint(
+            role: string.from(ROOT_ROLE),
+            sequence: root.sequence,
+            digest: clone(root.digest),
+        ),
+    )
+    let mut names: List[String] = list.new()
+    list.push(mut names, string.from(ROOT_ROLE))
+    let mut role = clone(root.role)
+    let mut keys = clone(root.keys)
+    for link in chain.links {
+        if link.payload_type != DELEGATION_PAYLOAD_TYPE {
+            return Error(WrongPayloadType(clone(link.payload_type)))
+        }
+        // The child's scopes are only known after the link is read, and the keys that
+        // sign it must cover them, so the payload is parsed first and then verified.
+        let d = parse_delegation(link.payload, limits)?
+        if d.delegator != role.name {
+            return Error(WrongDelegator(clone(d.role.name)))
+        }
+        for n in names {
+            if n == d.role.name {
+                return Error(Cycle(clone(d.role.name)))
+            }
+        }
+        if !all_within(d.role.allowed_scopes, role.allowed_scopes) {
+            return Error(ScopeEscalation(clone(d.role.name)))
+        }
+        for k in d.keys {
+            if is_revoked(root.revoked, k.public_key_ed25519) {
+                return Error(Revoked(clone(k.id)))
+            }
+        }
+        let _ = signed_by(
+            link,
+            role,
+            keys,
+            root.revoked,
+            d.role.allowed_scopes,
+            now_unix_s,
+            limits,
+        )?
+        if now_unix_s >= d.expires_unix_s {
+            return Error(Expired(clone(d.role.name)))
+        }
+        check_floor(floors, d.role.name, d.sequence, d.digest)?
+        list.push(
+            mut checkpoints,
+            Checkpoint(role: clone(d.role.name), sequence: d.sequence, digest: clone(d.digest)),
+        )
+        list.push(mut names, clone(d.role.name))
+        let Delegation(
+            delegator: _,
+            role: next_role,
+            keys: next_keys,
+            sequence: _,
+            expires_unix_s: _,
+            digest: _,
+        ) = take d
+        role = take next_role
+        keys = take next_keys
+    }
+    if !within_any(required_scope, role.allowed_scopes) {
+        return Error(ScopeDenied(clone(role.name)))
+    }
+    let mut needed: List[String] = list.with_capacity(1)
+    list.push(mut needed, clone(required_scope))
+    let envelope.Verified(
+        payload_type: payload_type,
+        payload: payload,
+        key_ids: key_ids,
+    ) = signed_by(env, role, keys, root.revoked, needed, now_unix_s, limits)?
+    Ok(Delegated(
+        payload_type: take payload_type,
+        payload: take payload,
+        role: clone(role.name),
+        key_ids: take key_ids,
+        checkpoints: take checkpoints,
+    ))
+}
+
+/// TUF-style root rotation. `next` must be a root document with sequence exactly
+/// `current.sequence + 1`, signed by a threshold of the current root's live keys and
+/// by a threshold of its own live keys. Keys the new root drops or revokes stop
+/// counting. The new root's expiry is checked when it is used, not here, so a chain of
+/// rotations may pass through expired intermediate roots.
+pub fn rotate_root(
+    current: TrustRoot,
+    next: envelope.Envelope,
+    now_unix_s: u64,
+    limits: envelope.Limits,
+) -> Result[TrustRoot, Error] {
+    if next.payload_type != ROOT_PAYLOAD_TYPE {
+        return Error(WrongPayloadType(clone(next.payload_type)))
+    }
+    let candidate = parse_root(next.payload, limits)?
+    if current.sequence == int.U64_MAX || candidate.sequence != current.sequence + 1 {
+        return Error(BadRotation(candidate.sequence))
+    }
+    let none: List[String] = list.new()
+    let _ = signed_by(next, current.role, current.keys, current.revoked, none, now_unix_s, limits)?
+    let _ = signed_by(
+        next,
+        candidate.role,
+        candidate.keys,
+        candidate.revoked,
+        none,
+        now_unix_s,
+        limits,
+    )?
+    Ok(take candidate)
+}

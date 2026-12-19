@@ -1,0 +1,54 @@
+fn check(ok: bool, message: String) -> Result[(), String] {
+    if ok {
+        Ok(())
+    } else {
+        Error(string.from(message))
+    }
+}
+
+// DSSE protocol.md "Test Vectors", plus hand-derived lengths of 0 and four digits:
+// LEN is minimal ASCII decimal, never padded or fixed width.
+@test
+fn pae_matches_the_dsse_spec_vector() -> Result[(), String] {
+    check(
+        pae.encode("http://example.com/HelloWorld", b"hello world")
+            == b"DSSEv1 29 http://example.com/HelloWorld 11 hello world",
+        "DSSE spec PAE vector",
+    )?
+    check(pae.encode("", b"") == b"DSSEv1 0  0 ", "empty PAE")?
+    let body: Bytes = list.filled(1000, b'a')
+    let mut want: Bytes = list.new()
+    list.append(mut want, b"DSSEv1 1 t 1000 ")
+    list.append(mut want, body)
+    check(pae.encode("t", body) == want, "four-digit body length")
+}
+
+// Plain concatenation makes ("ab", ["c"]), ("a", ["bc"]), ("abc", []) and
+// ("ab", ["c", ""]) the same message; the framing must keep all of them apart.
+@test
+fn domain_separation_has_no_boundary_collisions() -> Result[(), String] {
+    let mut msgs: List[Bytes] = list.new()
+    list.push(mut msgs, pae.domain_separate("ab", [b"c"]))
+    list.push(mut msgs, pae.domain_separate("a", [b"bc"]))
+    list.push(mut msgs, pae.domain_separate("abc", []))
+    list.push(mut msgs, pae.domain_separate("ab", [b"c", b""]))
+    list.push(mut msgs, pae.domain_separate("ab", [b"", b"c"]))
+    list.push(mut msgs, pae.domain_separate("", [b"ab", b"c"]))
+    for i in 0 .. list.len(msgs) {
+        for j in 0 .. i {
+            check(msgs[i] != msgs[j], "two framings collided")?
+        }
+    }
+    Ok(())
+}
+
+// Hand-derived frame of ("d", ["xy"]): tag, NUL, be64(1) "d", be64(1), be64(2) "xy".
+@test
+fn domain_separation_frame_is_exact() -> Result[(), String] {
+    let mut want: Bytes = list.new()
+    list.append(mut want, b"hirsel.statement.domain.v1")
+    list.append(mut want, [0u8, 0, 0, 0, 0, 0, 0, 0, 1, b'd'])
+    list.append(mut want, [0u8, 0, 0, 0, 0, 0, 0, 1])
+    list.append(mut want, [0u8, 0, 0, 0, 0, 0, 0, 2, b'x', b'y'])
+    check(pae.domain_separate("d", [b"xy"]) == want, "frame bytes")
+}

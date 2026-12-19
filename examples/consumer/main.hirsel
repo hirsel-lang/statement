@@ -1,0 +1,30 @@
+// Verifies the DSSE protocol.md test vector through the packed library.
+const SPEC_ENVELOPE: String =
+    "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"sig\": \"A3JqsQGtVsJ2O2xqrI5IcnXip5GToJ3F+FnZ+O88SjtR6rDAajabZKciJTfUiHqJPcIAriEGAHTVeCUjW2JIZA==\"}]}"
+
+const SPEC_KEY: String =
+    "0467cd390f77aa359cb08c2235f652270493a9ed832b0abcc01f70954c0390d2380c782bd54e269125a44f4433aff1432ce94e12bca73aa67ac80cea12608ddf74"
+
+pub fn main() -> Result[(), Exit] {
+    let limits = statement.envelope.defaults()
+    let Ok(env) = statement.envelope.parse_json(string.as_bytes(SPEC_ENVELOPE), limits) else {
+        return Error(Exit(status: 1))
+    }
+    if statement.envelope.signing_message(env)
+        != b"DSSEv1 29 http://example.com/HelloWorld 11 hello world" {
+        return Error(Exit(status: 2))
+    }
+    let mut key: Bytes = list.new()
+    if !std.hex.decode(mut key, string.as_bytes(SPEC_KEY)) {
+        return Error(Exit(status: 3))
+    }
+    let mut ring: List[statement.envelope.Key] = list.new()
+    list.push(mut ring, statement.envelope.Key(id: "spec", public_key: EcdsaP256(take key)))
+    let Ok(v) = statement.envelope.verify_threshold(env, ring, 1, limits) else {
+        return Error(Exit(status: 4))
+    }
+    if v.payload != b"hello world" {
+        return Error(Exit(status: 5))
+    }
+    Ok(())
+}

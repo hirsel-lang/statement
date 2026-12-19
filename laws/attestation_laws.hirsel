@@ -1,0 +1,260 @@
+fn check(ok: bool, message: String) -> Result[(), String] {
+    if ok {
+        Ok(())
+    } else {
+        Error(string.from(message))
+    }
+}
+
+fn parsed(json: String) -> Result[attestation.Statement, attestation.Error] {
+    attestation.parse_statement(string.as_bytes(json), envelope.defaults())
+}
+
+// Statement layouts from the reference Go tests (go/v1/statement_test.go and
+// resource_descriptor_test.go, in-toto/attestation).
+const GO_STATEMENT: String =
+    "{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[{\"name\":\"theSub\",\"digest\":{\"alg1\":\"abc123\"}}],\"predicateType\":\"thePredicate\",\"predicate\":{\"keyObj\":{\"subKey\":\"subVal\"}}}"
+
+fn with_type(version: String) -> String {
+    "{\"_type\":\"https://in-toto.io/Statement/v\(version)\",\"subject\":[{\"name\":\"theSub\",\"digest\":{\"alg1\":\"abc123\"}}],\"predicateType\":\"thePredicate\",\"predicate\":{\"keyObj\":{\"subKey\":\"subVal\"}}}"
+}
+
+fn with_subject(subject: String) -> String {
+    "{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[\(subject)],\"predicateType\":\"thePredicate\",\"predicate\":{}}"
+}
+
+@test
+fn reference_statement_parses() -> Result[(), String] {
+    let Ok(s) = parsed(GO_STATEMENT) else {
+        return Error("reference statement refused")
+    }
+    check(list.len(s.subject) == 1 && s.subject[0].name == "theSub", "subject")?
+    check(s.subject[0].digest.entries[0].algorithm == "alg1", "digest algorithm")?
+    check(s.subject[0].digest.entries[0].value == "abc123", "digest value")?
+    check(s.predicate_type == "thePredicate", "predicateType")?
+    check(s.predicate == Some("{\"keyObj\":{\"subKey\":\"subVal\"}}"), "predicate text")
+}
+
+// TestStatementTypeVersions: v1 and v0.1 are read; v2 and v0.2 are not.
+@test
+fn statement_type_versions() -> Result[(), String] {
+    check(result.is_ok(parsed(with_type("1"))), "v1")?
+    check(result.is_ok(parsed(with_type("0.1"))), "v0.1")?
+    if let Error(WrongType(_)) = parsed(with_type("2")) {} else {
+        return Error("v2 accepted")
+    }
+    if let Error(WrongType(_)) = parsed(with_type("0.2")) {} else {
+        return Error("v0.2 accepted")
+    }
+    Ok(())
+}
+
+// TestBadStatementSubject and TestBadStatementPredicate.
+@test
+fn reference_bad_statements_are_refused() -> Result[(), String] {
+    if let Error(NoSubjects) = parsed(with_subject("")) {} else {
+        return Error("no subjects")
+    }
+    if let Error(
+        EmptyDigestSet(0),
+    ) = parsed(with_subject("{\"downloadLocation\":\"https://example.com/test.zip\"}")) {} else {
+        return Error("subject without any descriptor field")
+    }
+    if let Error(
+        EmptyDigestSet(0),
+    ) = parsed(with_subject(
+        "{\"name\": \"theSub\", \"downloadLocation\":\"https://example.com/test.zip\"}",
+    )) {} else {
+        return Error("subject without digest")
+    }
+    if let Error(
+        EmptyDigestSet(0),
+    ) = parsed(with_subject("{\"name\":\"x\",\"digest\":{}}")) {} else {
+        return Error("empty digest set")
+    }
+    let empty_type =
+        "{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[{\"name\":\"theSub\",\"digest\":{\"alg1\":\"abc123\"}}],\"predicateType\":\"\",\"predicate\":{\"keyObj\":{\"subKey\":\"subVal\"}}}"
+    if let Error(EmptyPredicateType) = parsed(empty_type) {} else {
+        return Error("empty predicateType")
+    }
+    let array_predicate =
+        "{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[{\"name\":\"theSub\",\"digest\":{\"alg1\":\"abc123\"}}],\"predicateType\":\"p\",\"predicate\":[1]}"
+    if let Error(PredicateNotObject) = parsed(array_predicate) {} else {
+        return Error("array predicate")
+    }
+    // The statement spec makes `predicate` optional, so an unset one is accepted.
+    let unset =
+        "{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[{\"name\":\"theSub\",\"digest\":{\"alg1\":\"abc123\"}}],\"predicateType\":\"thePredicate\"}"
+    let Ok(s) = parsed(unset) else {
+        return Error("unset predicate")
+    }
+    check(s.predicate == None, "unset predicate is None")
+}
+
+// resource_descriptor_test.go digest cases: standard algorithms take lowercase hex of
+// their exact length (git* take SHA-1 or SHA-256); unknown algorithms are opaque.
+@test
+fn digest_sets_follow_the_algorithm_table() -> Result[(), String] {
+    check(
+        result
+            .is_ok(parsed(with_subject(
+            "{\"digest\":{\"sha256\":\"a1234567b1234567c1234567d1234567e1234567f1234567a1234567b1234567\",\"custom\":\"myCustomEnvoding\",\"sha1\":\"a1234567b1234567c1234567d1234567e1234567\"}}",
+        ))),
+        "supported digests",
+    )?
+    check(
+        result
+            .is_ok(parsed(with_subject(
+            "{\"name\":\"artifact\",\"digest\":{\"gitCommit\":\"a1234567b1234567c1234567d1234567e1234567\"}}",
+        ))),
+        "SHA-1 gitCommit",
+    )?
+    check(
+        result
+            .is_ok(parsed(with_subject(
+            "{\"name\":\"artifact\",\"digest\":{\"gitCommit\":\"a1234567b1234567c1234567d1234567e1234567f1234567a1234567b1234567\"}}",
+        ))),
+        "SHA-256 gitCommit",
+    )?
+    for bad in [
+        "{\"name\":\"artifact\",\"digest\":{\"gitCommit\":\"abc123\"}}",
+        "{\"digest\":{\"sha256\":\"badDigest\"},\"downloadLocation\":\"https://example.com/test.zip\"}",
+        "{\"digest\":{\"sha256\":\"abc123\"}}",
+        "{\"digest\":{\"sha256\":\"A1234567B1234567C1234567D1234567E1234567F1234567A1234567B1234567\"}}",
+    ] {
+        if let Error(BadDigest(0, _)) = parsed(with_subject(bad)) {} else {
+            return Error(string.from(bad))
+        }
+    }
+    if let Error(
+        DuplicateAlgorithm(0),
+    ) = parsed(with_subject("{\"digest\":{\"alg1\":\"a\",\"alg1\":\"b\"}}")) {} else {
+        return Error("repeated algorithm")
+    }
+    Ok(())
+}
+
+// Two subjects with one name would let a verifier match the wrong digest.
+@test
+fn subject_names_are_unique_and_bounded() -> Result[(), String] {
+    let two = with_subject(
+        "{\"name\":\"a\",\"digest\":{\"x\":\"1\"}},{\"name\":\"a\",\"digest\":{\"x\":\"2\"}}",
+    )
+    if let Error(DuplicateSubject(n)) = parsed(two) {
+        check(n == "a", "duplicate named")?
+    } else {
+        return Error("duplicate subject name accepted")
+    }
+    check(
+        result
+            .is_ok(parsed(with_subject(
+            "{\"name\":\"_\",\"digest\":{\"x\":\"1\"}},{\"name\":\"_\",\"digest\":{\"x\":\"2\"}}",
+        ))),
+        "_ may repeat",
+    )?
+    let mut small = envelope.defaults()
+    small.max_subjects = 1
+    let s = attestation.parse_statement(
+        string
+            .as_bytes(with_subject(
+            "{\"name\":\"a\",\"digest\":{\"x\":\"1\"}},{\"name\":\"b\",\"digest\":{\"x\":\"2\"}}",
+        )),
+        small,
+    )
+    if let Error(TooManySubjects(2)) = s {
+        Ok(())
+    } else {
+        Error("max_subjects ignored")
+    }
+}
+
+@test
+fn format_round_trips() -> Result[(), String] {
+    let Ok(s) = parsed(GO_STATEMENT) else {
+        return Error("reference statement refused")
+    }
+    let text = attestation.format_statement(s)
+    check(text == GO_STATEMENT, "canonical writer changed the reference statement")?
+    let Ok(again) = parsed(text) else {
+        return Error("formatted statement refused")
+    }
+    check(attestation.format_statement(again) == text, "writer not stable")
+}
+
+fn stable_statement() -> attestation.Statement {
+    let env = envelope_laws.parse(vectors.STMT_ROOT12)
+    result.unwrap(attestation.parse_statement(env.payload, envelope.defaults()))
+}
+
+// The expected SHA-256 is Python hashlib's, from the vector generator.
+@test
+fn subject_digest_matches_the_artifact() -> Result[(), String] {
+    let s = stable_statement()
+    check(attestation.sha256_hex(b"hirsel artifact\n") == vectors.ARTIFACT_SHA256, "sha256 hex")?
+    check(
+        result
+            .is_ok(attestation.verify_subject_sha256(s, "hirsel-stable.tar", b"hirsel artifact\n")),
+        "artifact matched",
+    )?
+    if let Error(
+        Mismatch,
+    ) = attestation.verify_subject_sha256(s, "hirsel-stable.tar", b"hirsel artifact") {} else {
+        return Error("changed artifact matched")
+    }
+    if let Error(
+        NoSuchSubject,
+    ) = attestation.verify_subject_sha256(s, "other.tar", b"hirsel artifact\n") {} else {
+        return Error("unknown subject matched")
+    }
+    if let Error(
+        NoSha256,
+    ) = attestation.verify_subject_sha256(
+        result.unwrap(parsed(GO_STATEMENT)),
+        "theSub",
+        b"",
+    ) {} else {
+        return Error("subject without sha256 matched")
+    }
+    Ok(())
+}
+
+// A statement is parsed only after verification, and only under the in-toto type.
+@test
+fn open_statement_verifies_then_parses() -> Result[(), String] {
+    let mut ring: List[envelope.Key] = list.new()
+    list.push(mut ring, envelope_laws.ed("root1", vectors.PK_ROOT1))
+    list.push(mut ring, envelope_laws.ed("root2", vectors.PK_ROOT2))
+    let Ok(
+        (s, ids),
+    ) = attestation.open_statement(
+        envelope_laws.parse(vectors.STMT_ROOT12),
+        ring,
+        2,
+        envelope.defaults(),
+    ) else {
+        return Error("signed statement refused")
+    }
+    check(list.len(ids) == 2 && s.predicate_type == "https://slsa.dev/provenance/v1", "opened")?
+    if let Error(
+        WrongPayloadType,
+    ) = attestation.open_statement(
+        envelope_laws.parse(vectors.STMT_WRONG_TYPE),
+        ring,
+        1,
+        envelope.defaults(),
+    ) {} else {
+        return Error("application/json statement accepted")
+    }
+    if let Error(
+        Verify(ThresholdNotMet(verified: 0, required: 1)),
+    ) = attestation.open_statement(
+        envelope_laws.parse(vectors.STMT_REL1),
+        ring,
+        1,
+        envelope.defaults(),
+    ) {
+        Ok(())
+    } else {
+        Error("statement by an unknown key accepted")
+    }
+}

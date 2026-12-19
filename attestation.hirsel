@@ -1,0 +1,464 @@
+//! in-toto Attestation Framework v1 statements: strict bounded parsing, canonical
+//! writing, and subject digest matching.
+
+/// The `_type` of every v1 statement.
+pub const STATEMENT_TYPE: String = "https://in-toto.io/Statement/v1"
+
+/// The v0.1 `_type`, which v1 readers accept: v1 is a compatible reading of v0.1, as
+/// in the reference Go `Statement.Validate`.
+pub const STATEMENT_TYPE_V01: String = "https://in-toto.io/Statement/v0.1"
+
+/// The DSSE `payloadType` of an in-toto statement.
+pub const PAYLOAD_TYPE: String = "application/vnd.in-toto+json"
+
+/// One DigestSet entry: an algorithm name and its encoded value.
+pub type Digest {
+    algorithm: String,
+    value: String,
+}
+
+/// A non-empty set of digests for one artifact, in wire order, each algorithm once.
+pub type DigestSet {
+    entries: List[Digest],
+}
+
+/// One subject. `name` is empty when the wire leaves it unset.
+pub type Subject {
+    name: String,
+    digest: DigestSet,
+}
+
+/// A v1 statement. `predicate` is the predicate object's exact JSON text, or None when
+/// unset or null.
+pub type Statement {
+    subject: List[Subject],
+    predicate_type: String,
+    predicate: Option[String],
+}
+
+/// Why a statement was refused. BadDigest names the subject index and algorithm of a
+/// standard algorithm whose value is not lowercase hex of that algorithm's length.
+/// DuplicateSubject names a subject name used twice ("" and "_" may repeat).
+pub type Error =
+    PayloadTooLarge(u64)
+    | NotUtf8
+    | Syntax(u64)
+    | NotObject
+    | MissingField(String)
+    | DuplicateField(String)
+    | WrongType(String)
+    | NoSubjects
+    | TooManySubjects(u64)
+    | EmptyDigestSet(u64)
+    | DuplicateAlgorithm(u64)
+    | BadDigest(u64, String)
+    | DuplicateSubject(String)
+    | EmptyPredicateType
+    | PredicateNotObject
+
+/// Why a subject did not match. NoSuchSubject: no subject has the name. NoSha256: the
+/// subject has no sha256 digest. Mismatch: its sha256 differs from the expected one.
+pub type SubjectError = NoSuchSubject | NoSha256 | Mismatch
+
+/// Why `open_statement` refused an envelope.
+pub type OpenError = Verify(envelope.VerifyError) | WrongPayloadType | Parse(Error)
+
+type Seen {
+    statement_type: Option[String],
+    subject: Option[List[RawSubject]],
+    predicate_type: Option[String],
+    predicate: Option[Option[String]],
+    duplicate: Option[String],
+    not_object: bool,
+}
+
+type RawSubject {
+    name: Option[String],
+    digest: Option[List[Digest]],
+    duplicate: Option[String],
+}
+
+/// The standard algorithms and their digest byte lengths, from the v1 DigestSet spec and
+/// the reference Go `HashAlgorithm` table. The git algorithms take SHA-1 or SHA-256.
+fn digest_bytes(algorithm: String) -> (u64, u64) {
+    if algorithm == "md5" {
+        (16, 16)
+    } else if algorithm == "sha1" {
+        (20, 20)
+    } else if algorithm == "gitBlob"
+        || algorithm == "gitCommit"
+        || algorithm == "gitTag"
+        || algorithm == "gitTree" {
+        (20, 32)
+    } else if algorithm == "sha224" || algorithm == "sha512_224" || algorithm == "sha3_224" {
+        (28, 28)
+    } else if algorithm == "sha256"
+        || algorithm == "sha512_256"
+        || algorithm == "sha3_256"
+        || algorithm == "dirHash" {
+        (32, 32)
+    } else if algorithm == "sha384" || algorithm == "sha3_384" {
+        (48, 48)
+    } else if algorithm == "sha512" || algorithm == "sha3_512" {
+        (64, 64)
+    } else {
+        (0, 0)
+    }
+}
+
+fn lower_hex(value: String) -> bool {
+    for b in string.as_bytes(value) {
+        if !((b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f')) {
+            return false
+        }
+    }
+    true
+}
+
+fn digest_ok(d: Digest) -> bool {
+    let (short, long) = digest_bytes(d.algorithm)
+    let n = string.byte_len(d.value)
+    if short == 0 {
+        return n > 0
+    }
+    lower_hex(d.value) && (n == 2 * short || n == 2 * long)
+}
+
+/// Parses a v1 statement from payload bytes of at most `max_payload_bytes`. `_type` must
+/// be STATEMENT_TYPE or STATEMENT_TYPE_V01; `subject` a non-empty array of at most `max_subjects` objects, each
+/// with a non-empty `digest`; `predicateType` a non-empty string; `predicate`, when set,
+/// an object. Unrecognized members are ignored, as the v1 parsing rules require.
+pub fn parse_statement(payload: Bytes, limits: envelope.Limits) -> Result[Statement, Error] {
+    if list.len(payload) > limits.max_payload_bytes {
+        return Error(PayloadTooLarge(list.len(payload)))
+    }
+    let Some(text) = string.view_utf8(payload) else {
+        return Error(NotUtf8)
+    }
+    if !starts_object(text) {
+        return Error(NotObject)
+    }
+    let seen = match std.json.decode(text, read_seen) {
+        Ok(take s) => take s,
+        Error(WrongKind(_)) => return Error(WrongType("statement")),
+        Error(e) => return Error(Syntax(offset(e))),
+    }
+    let Seen(
+        statement_type: statement_type,
+        subject: subject,
+        predicate_type: predicate_type,
+        predicate: predicate,
+        duplicate: duplicate,
+        not_object: not_object,
+    ) = take seen
+    if let Some(take name) = duplicate {
+        return Error(DuplicateField(take name))
+    }
+    if not_object {
+        return Error(PredicateNotObject)
+    }
+    let Some(statement_type) = statement_type else {
+        return Error(MissingField("_type"))
+    }
+    if statement_type != STATEMENT_TYPE && statement_type != STATEMENT_TYPE_V01 {
+        return Error(WrongType("_type"))
+    }
+    let Some(take raw) = subject else {
+        return Error(MissingField("subject"))
+    }
+    let Some(take predicate_type) = predicate_type else {
+        return Error(MissingField("predicateType"))
+    }
+    if string.byte_len(predicate_type) == 0 {
+        return Error(EmptyPredicateType)
+    }
+    if list.is_empty(raw) {
+        return Error(NoSubjects)
+    }
+    if list.len(raw) > limits.max_subjects {
+        return Error(TooManySubjects(list.len(raw)))
+    }
+    let mut subjects: List[Subject] = list.with_capacity(list.len(raw))
+    let mut i: u64 = 0
+    for r in raw {
+        if let Some(name) = r.duplicate {
+            return Error(DuplicateField(clone(name)))
+        }
+        let Some(entries) = r.digest else {
+            return Error(EmptyDigestSet(i))
+        }
+        if list.is_empty(entries) {
+            return Error(EmptyDigestSet(i))
+        }
+        for a in 0 .. list.len(entries) {
+            if !digest_ok(entries[a]) {
+                return Error(BadDigest(i, clone(entries[a].algorithm)))
+            }
+            for b in 0 .. a {
+                if entries[a].algorithm == entries[b].algorithm {
+                    return Error(DuplicateAlgorithm(i))
+                }
+            }
+        }
+        let name = match r.name {
+            Some(n) => clone(n),
+            None => string.new(),
+        }
+        if string.byte_len(name) > 0 && name != "_" {
+            for s in subjects {
+                if s.name == name {
+                    return Error(DuplicateSubject(take name))
+                }
+            }
+        }
+        list.push(
+            mut subjects,
+            Subject(name: take name, digest: DigestSet(entries: clone(entries))),
+        )
+        i += 1
+    }
+    let predicate = match predicate {
+        Some(take p) => take p,
+        None => None,
+    }
+    Ok(Statement(
+        subject: take subjects,
+        predicate_type: take predicate_type,
+        predicate: take predicate,
+    ))
+}
+
+/// Writes the statement as compact JSON: `_type`, `subject` (each with `name` when
+/// non-empty, then `digest` in entry order), `predicateType`, then `predicate` when set.
+/// `parse_statement` reads back an equal statement.
+pub fn format_statement(stmt: Statement) -> String {
+    let mut out = string.with_capacity(256)
+    string.push(mut out, "{\"_type\":")
+    std.json.push_quoted(mut out, STATEMENT_TYPE)
+    string.push(mut out, ",\"subject\":[")
+    let mut first = true
+    for s in stmt.subject {
+        if !first {
+            string.push(mut out, ",")
+        }
+        first = false
+        string.push(mut out, "{")
+        if string.byte_len(s.name) > 0 {
+            string.push(mut out, "\"name\":")
+            std.json.push_quoted(mut out, s.name)
+            string.push(mut out, ",")
+        }
+        string.push(mut out, "\"digest\":{")
+        let mut first_digest = true
+        for d in s.digest.entries {
+            if !first_digest {
+                string.push(mut out, ",")
+            }
+            first_digest = false
+            std.json.push_quoted(mut out, d.algorithm)
+            string.push(mut out, ":")
+            std.json.push_quoted(mut out, d.value)
+        }
+        string.push(mut out, "}}")
+    }
+    string.push(mut out, "],\"predicateType\":")
+    std.json.push_quoted(mut out, stmt.predicate_type)
+    if let Some(p) = stmt.predicate {
+        string.push(mut out, ",\"predicate\":")
+        string.push(mut out, p)
+    }
+    string.push(mut out, "}")
+    take out
+}
+
+/// Lowercase hex of SHA-256(`artifact`).
+pub fn sha256_hex(artifact: Bytes) -> String {
+    let mut out = string.with_capacity(64)
+    std.hex.encode(mut out, bytebuf.view_inline(sha256.hash(artifact), 0, 32))
+    take out
+}
+
+/// Checks that the subject called `name` has a sha256 digest equal to SHA-256(`artifact`).
+pub fn verify_subject_sha256(
+    stmt: Statement,
+    name: String,
+    artifact: Bytes,
+) -> Result[(), SubjectError] {
+    verify_subject_digest(stmt, name, "sha256", sha256_hex(artifact))
+}
+
+/// Checks that the subject called `name` has an `algorithm` digest equal to `expected`
+/// (lowercase hex). Subject names are unique after parsing, so at most one subject
+/// matches; with an empty name the first unnamed subject is used.
+pub fn verify_subject_digest(
+    stmt: Statement,
+    name: String,
+    algorithm: String,
+    expected: String,
+) -> Result[(), SubjectError] {
+    for s in stmt.subject {
+        if s.name == name {
+            for d in s.digest.entries {
+                if d.algorithm == algorithm {
+                    if d.value == expected {
+                        return Ok(())
+                    }
+                    return Error(Mismatch)
+                }
+            }
+            if algorithm == "sha256" {
+                return Error(NoSha256)
+            }
+            return Error(Mismatch)
+        }
+    }
+    Error(NoSuchSubject)
+}
+
+/// Verifies a DSSE envelope with `envelope.verify_threshold`, requires the in-toto
+/// payload type, and only then parses the verified payload bytes as a statement.
+pub fn open_statement(
+    env: envelope.Envelope,
+    keyring: List[envelope.Key],
+    threshold: u64,
+    limits: envelope.Limits,
+) -> Result[(Statement, List[String]), OpenError] {
+    let envelope.Verified(
+        payload_type: payload_type,
+        payload: payload,
+        key_ids: key_ids,
+    ) = envelope.verify_threshold(env, keyring, threshold, limits) ?=> Verify
+    if payload_type != PAYLOAD_TYPE {
+        return Error(WrongPayloadType)
+    }
+    let stmt = parse_statement(payload, limits) ?=> Parse
+    Ok((take stmt, take key_ids))
+}
+
+fn starts_object(s: String) -> bool {
+    let b = string.as_bytes(s)
+    let mut i: u64 = 0
+    while i < list.len(b) && (b[i] == b' ' || b[i] == b'\t' || b[i] == b'\n' || b[i] == b'\r') {
+        i += 1
+    }
+    i < list.len(b) && b[i] == b'{'
+}
+
+fn offset(e: std.json.Error) -> u64 {
+    match e {
+        Syntax(i) => i,
+        NotFinite(i) => i,
+        WrongKind(i) => i,
+        IntegerRange(i) => i,
+        Depth => 0,
+        Build(_) => 0,
+    }
+}
+
+fn read_seen(s: String, mut c: std.json.Cursor) -> Result[Seen, std.json.Error] {
+    let seed = Seen(
+        statement_type: None,
+        subject: None,
+        predicate_type: None,
+        predicate: None,
+        duplicate: None,
+        not_object: false,
+    )
+    std.json.record_of(
+        s,
+        mut c,
+        take seed,
+        fn(
+            key: String,
+            input: String,
+            mut v: std.json.Cursor,
+            mut seen: Seen,
+        ) -> Result[(), std.json.Error] {
+            if key == "_type" {
+                if let Some(_) = seen.statement_type {
+                    seen.duplicate = Some(string.from(key))
+                }
+                seen.statement_type = Some(envelope.read_text(input, mut v)?)
+            } else if key == "subject" {
+                if let Some(_) = seen.subject {
+                    seen.duplicate = Some(string.from(key))
+                }
+                let mut subjects: List[RawSubject] = list.new()
+                std.json.list_of(mut subjects, input, mut v, read_subject)?
+                seen.subject = Some(take subjects)
+            } else if key == "predicateType" {
+                if let Some(_) = seen.predicate_type {
+                    seen.duplicate = Some(string.from(key))
+                }
+                seen.predicate_type = Some(envelope.read_text(input, mut v)?)
+            } else if key == "predicate" {
+                if let Some(_) = seen.predicate {
+                    seen.duplicate = Some(string.from(key))
+                }
+                let kind = std.json.peek(input, v)?
+                if kind == JsonNull {
+                    std.json.skip_value(input, mut v)?
+                    seen.predicate = Some(None)
+                } else {
+                    if kind != JsonObject {
+                        seen.not_object = true
+                    }
+                    let raw = std.json.read_raw(input, mut v)?
+                    seen.predicate = Some(Some(string.from(raw)))
+                }
+            } else {
+                std.json.skip_value(input, mut v)?
+            }
+            Ok(())
+        },
+    )
+}
+
+fn read_subject(s: String, mut c: std.json.Cursor) -> Result[RawSubject, std.json.Error] {
+    let seed = RawSubject(name: None, digest: None, duplicate: None)
+    std.json.record_of(
+        s,
+        mut c,
+        take seed,
+        fn(
+            key: String,
+            input: String,
+            mut v: std.json.Cursor,
+            mut r: RawSubject,
+        ) -> Result[(), std.json.Error] {
+            if key == "name" {
+                if let Some(_) = r.name {
+                    r.duplicate = Some(string.from(key))
+                }
+                r.name = Some(envelope.read_text(input, mut v)?)
+            } else if key == "digest" {
+                if let Some(_) = r.digest {
+                    r.duplicate = Some(string.from(key))
+                }
+                r.digest = Some(read_digest_set(input, mut v)?)
+            } else {
+                std.json.skip_value(input, mut v)?
+            }
+            Ok(())
+        },
+    )
+}
+
+fn read_digest_set(s: String, mut c: std.json.Cursor) -> Result[List[Digest], std.json.Error] {
+    let seed: List[Digest] = list.new()
+    std.json.record_of(
+        s,
+        mut c,
+        take seed,
+        fn(
+            key: String,
+            input: String,
+            mut v: std.json.Cursor,
+            mut out: List[Digest],
+        ) -> Result[(), std.json.Error] {
+            let value = envelope.read_text(input, mut v)?
+            list.push(mut out, Digest(algorithm: string.from(key), value: take value))
+            Ok(())
+        },
+    )
+}
