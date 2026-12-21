@@ -274,7 +274,7 @@ pub fn format_statement(stmt: Statement) -> String {
 /// Lowercase hex of SHA-256(`artifact`).
 pub fn sha256_hex(artifact: Bytes) -> String {
     let mut out = string.with_capacity(64)
-    std.hex.encode(mut out, bytebuf.view_inline(sha256.hash(artifact), 0, 32))
+    std.hex.encode_to(mut out, bytebuf.view_inline(sha256.hash(artifact), 0, 32))
     take out
 }
 

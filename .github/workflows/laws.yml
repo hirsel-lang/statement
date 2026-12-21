@@ -2,9 +2,9 @@ name: Package laws
 
 on:
   pull_request:
+    branches: [main]
   push:
     branches: [main]
-    tags: ['v*']
   schedule:
     - cron: '5 4 * * *'
   workflow_dispatch:
@@ -18,6 +18,57 @@ concurrency:
 
 jobs:
   laws:
-    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@eeeda9776ad1305c35e17d9a0a47b491930e57c1
+    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@11b0538f2a0a177f1e6dff9fa81c74cca3e28200
     with:
-      checks: tools/check-packed
+      required: |-
+        hirsel.ai/statement@1/pae_laws/dsse_utf8_octet_counts
+        hirsel.ai/statement@1/envelope_laws/dsse_spec_p256_vector_verifies
+      floors: '{".":37}'
+      corpus: |-
+        . --exact hirsel.ai/statement@1/pae_laws/dsse_utf8_octet_counts
+        . --exact hirsel.ai/statement@1/envelope_laws/dsse_spec_p256_vector_verifies
+      corpus-required: |-
+        hirsel.ai/statement@1/pae_laws/dsse_utf8_octet_counts
+        hirsel.ai/statement@1/envelope_laws/dsse_spec_p256_vector_verifies
+      corpus-floors: '{". --exact hirsel.ai/statement@1/pae_laws/dsse_utf8_octet_counts":1,". --exact hirsel.ai/statement@1/envelope_laws/dsse_spec_p256_vector_verifies":1}'
+
+  consumer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: hirsel-lang/testing
+          ref: e5cdc5b55c300f0ea3665cba276db0fedf40c428
+          path: ci-testing
+          persist-credentials: false
+      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@a64703b894fa2256282d081223bb9d1bc986735d
+      - name: Build the shared consumer checker
+        working-directory: ci-testing/tools/consumer
+        run: hirsel build . --frozen --grant LaunchDir=consumer -o check-tool
+      - name: Pack statement
+        working-directory: .
+        run: |
+          hirsel pack . --frozen -o examples/consumer/statement.hpkg > examples/consumer/STATEMENT.pack
+      - name: Stage the example
+        working-directory: .
+        run: ./ci-testing/tools/consumer/check-tool --hirsel-dir=consumer "${{ github.workspace }}/examples/consumer" -- stage STATEMENT
+      - name: Lock the example offline
+        working-directory: examples/consumer
+        run: hirsel lock . --offline
+      - name: Verify the DSSE envelope
+        working-directory: examples/consumer
+        run: |
+          hirsel build . --frozen --set build.root_limit=268435456 -o check-consumer
+          ./check-consumer
+      - name: Audit the packed example
+        if: ${{ !cancelled() }}
+        working-directory: examples/consumer
+        run: hirsel audit . --frozen --json > audit.json
+      - name: Require each export to keep its declared authority
+        if: ${{ !cancelled() }}
+        working-directory: .
+        run: ./ci-testing/tools/consumer/check-tool --hirsel-dir=consumer "${{ github.workspace }}/examples/consumer" -- audit statement

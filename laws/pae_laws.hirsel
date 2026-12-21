@@ -52,3 +52,16 @@ fn domain_separation_frame_is_exact() -> Result[(), String] {
     list.append(mut want, [0u8, 0, 0, 0, 0, 0, 0, 2, b'x', b'y'])
     check(pae.domain_separate("d", [b"xy"]) == want, "frame bytes")
 }
+
+@test
+fn dsse_utf8_octet_counts() -> Result[(), String] {
+    check(
+        pae.encode("π/雪", b"\x00\xff") == b"DSSEv1 6 \xcf\x80/\xe9\x9b\xaa 2 \x00\xff",
+        "UTF-8 lengths",
+    )?
+    check(
+        pae.encode("ééééé", b"0123456789")
+            == b"DSSEv1 10 \xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9 10 0123456789",
+        "decimal length boundary",
+    )
+}
