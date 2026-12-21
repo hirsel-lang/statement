@@ -38,37 +38,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: source
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: hirsel-lang/testing
-          ref: e5cdc5b55c300f0ea3665cba276db0fedf40c428
+          ref: a03116dd644d646ed760ecc7628c8138886d3944
           path: ci-testing
           persist-credentials: false
       - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@a64703b894fa2256282d081223bb9d1bc986735d
-      - name: Build the shared consumer checker
-        working-directory: ci-testing/tools/consumer
-        run: hirsel build . --frozen --grant LaunchDir=consumer -o check-tool
+      - name: Prepare the independent consumer
+        run: hirsel run ci-testing/tools/consumer --frozen --dir . -- init source/examples/consumer
       - name: Pack statement
-        working-directory: .
-        run: |
-          hirsel pack . --frozen -o examples/consumer/statement.hpkg > examples/consumer/STATEMENT.pack
+        run: hirsel pack source --frozen -o consumer/statement.hpkg > consumer/STATEMENT.pack
       - name: Stage the example
-        working-directory: .
-        run: ./ci-testing/tools/consumer/check-tool --hirsel-dir=consumer "${{ github.workspace }}/examples/consumer" -- stage STATEMENT
+        run: hirsel run ci-testing/tools/consumer --frozen --dir consumer -- stage STATEMENT
       - name: Lock the example offline
-        working-directory: examples/consumer
-        run: hirsel lock . --offline
+        id: lock
+        run: hirsel lock consumer --offline
+      - name: Build the packed consumer
+        run: hirsel build consumer --frozen --set build.root_limit=268435456 -o check-consumer
       - name: Verify the DSSE envelope
-        working-directory: examples/consumer
-        run: |
-          hirsel build . --frozen --set build.root_limit=268435456 -o check-consumer
-          ./check-consumer
+        run: ./check-consumer
       - name: Audit the packed example
-        if: ${{ !cancelled() }}
-        working-directory: examples/consumer
-        run: hirsel audit . --frozen --json > audit.json
+        if: ${{ !cancelled() && steps.lock.outcome == 'success' }}
+        run: hirsel audit consumer --frozen --json > consumer/audit.json
       - name: Require each export to keep its declared authority
-        if: ${{ !cancelled() }}
-        working-directory: .
-        run: ./ci-testing/tools/consumer/check-tool --hirsel-dir=consumer "${{ github.workspace }}/examples/consumer" -- audit statement
+        if: ${{ !cancelled() && steps.lock.outcome == 'success' }}
+        run: hirsel run ci-testing/tools/consumer --frozen --dir consumer -- audit statement
