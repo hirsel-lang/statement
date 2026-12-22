@@ -53,9 +53,9 @@ jobs:
         run: hirsel pack source --frozen -o consumer/statement.hpkg > consumer/STATEMENT.pack
       - name: Stage the example
         run: hirsel run ci-testing/tools/consumer --frozen --dir consumer -- stage STATEMENT
-      - name: Lock the example offline
+      - name: Lock the example
         id: lock
-        run: hirsel lock consumer --offline
+        run: hirsel lock consumer
       - name: Build the packed consumer
         run: hirsel build consumer --frozen --set build.root_limit=268435456 -o check-consumer
       - name: Verify the DSSE envelope
