@@ -18,11 +18,46 @@ concurrency:
 
 jobs:
   laws:
-    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@3500792fc2e122c3dc8c1ab70f0dba36bc0d5c5f
+    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@de81aaf202f6e4f8bf4fd2fd3b3295b92bf8b273
     with:
       required: |-
         hirsel.ai/statement@1/pae_laws/dsse_utf8_octet_counts
         hirsel.ai/statement@1/envelope_laws/dsse_spec_p256_vector_verifies
+        hirsel.ai/statement@1/attestation_laws/digest_sets_follow_the_algorithm_table
+        hirsel.ai/statement@1/attestation_laws/format_round_trips
+        hirsel.ai/statement@1/attestation_laws/open_statement_verifies_then_parses
+        hirsel.ai/statement@1/attestation_laws/reference_bad_statements_are_refused
+        hirsel.ai/statement@1/attestation_laws/reference_statement_parses
+        hirsel.ai/statement@1/attestation_laws/statement_type_versions
+        hirsel.ai/statement@1/attestation_laws/subject_digest_matches_the_artifact
+        hirsel.ai/statement@1/attestation_laws/subject_names_are_unique_and_bounded
+        hirsel.ai/statement@1/envelope_laws/invalid_utf8_is_refused
+        hirsel.ai/statement@1/envelope_laws/limits_bound_envelope_payload_and_signatures
+        hirsel.ai/statement@1/envelope_laws/malformed_envelopes_are_refused
+        hirsel.ai/statement@1/envelope_laws/one_key_never_counts_twice
+        hirsel.ai/statement@1/envelope_laws/rfc8032_vectors_verify_in_argument_order
+        hirsel.ai/statement@1/envelope_laws/signatures_cover_pae_only
+        hirsel.ai/statement@1/envelope_laws/thresholds_outside_the_keyring_are_refused
+        hirsel.ai/statement@1/envelope_laws/to_json_round_trips
+        hirsel.ai/statement@1/envelope_laws/two_distinct_keys_meet_threshold_two
+        hirsel.ai/statement@1/envelope_laws/url_safe_unpadded_base64_verifies
+        hirsel.ai/statement@1/envelope_laws/verify_ed25519_returns_the_signed_payload
+        hirsel.ai/statement@1/pae_laws/domain_separation_frame_is_exact
+        hirsel.ai/statement@1/pae_laws/domain_separation_has_no_boundary_collisions
+        hirsel.ai/statement@1/pae_laws/pae_matches_the_dsse_spec_vector
+        hirsel.ai/statement@1/trust_laws/chains_are_acyclic_and_bounded
+        hirsel.ai/statement@1/trust_laws/delegated_statement_is_accepted_with_checkpoints
+        hirsel.ai/statement@1/trust_laws/delegations_only_narrow_scopes
+        hirsel.ai/statement@1/trust_laws/expiry_uses_the_explicit_clock
+        hirsel.ai/statement@1/trust_laws/key_scopes_bound_what_a_key_signs
+        hirsel.ai/statement@1/trust_laws/link_threshold_counts_distinct_keys
+        hirsel.ai/statement@1/trust_laws/links_name_their_signing_role
+        hirsel.ai/statement@1/trust_laws/payload_types_do_not_cross
+        hirsel.ai/statement@1/trust_laws/revoked_keys_cannot_be_delegated
+        hirsel.ai/statement@1/trust_laws/root_rotation_needs_both_thresholds
+        hirsel.ai/statement@1/trust_laws/scope_patterns
+        hirsel.ai/statement@1/trust_laws/sequences_never_roll_back_or_fork
+        hirsel.ai/statement@1/trust_laws/trust_documents_are_strict
       floors: '{".":37}'
       corpus: |-
         . --exact hirsel.ai/statement@1/pae_laws/dsse_utf8_octet_counts
@@ -46,7 +81,7 @@ jobs:
           ref: a03116dd644d646ed760ecc7628c8138886d3944
           path: ci-testing
           persist-credentials: false
-      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@3500792fc2e122c3dc8c1ab70f0dba36bc0d5c5f
+      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@de81aaf202f6e4f8bf4fd2fd3b3295b92bf8b273
       - name: Prepare the independent consumer
         run: hirsel run ci-testing/tools/consumer --frozen --dir . -- init source/examples/consumer
       - name: Pack statement
