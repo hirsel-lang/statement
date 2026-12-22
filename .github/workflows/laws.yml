@@ -45,6 +45,9 @@ jobs:
         hirsel.ai/statement@1/pae_laws/domain_separation_frame_is_exact
         hirsel.ai/statement@1/pae_laws/domain_separation_has_no_boundary_collisions
         hirsel.ai/statement@1/pae_laws/pae_matches_the_dsse_spec_vector
+        hirsel.ai/statement@1/published_laws/every_altered_byte_is_noticed
+        hirsel.ai/statement@1/published_laws/signed_envelopes_match_their_verdicts
+        hirsel.ai/statement@1/published_laws/specification_statements_read_as_printed
         hirsel.ai/statement@1/trust_laws/chains_are_acyclic_and_bounded
         hirsel.ai/statement@1/trust_laws/delegated_statement_is_accepted_with_checkpoints
         hirsel.ai/statement@1/trust_laws/delegations_only_narrow_scopes
@@ -58,7 +61,7 @@ jobs:
         hirsel.ai/statement@1/trust_laws/scope_patterns
         hirsel.ai/statement@1/trust_laws/sequences_never_roll_back_or_fork
         hirsel.ai/statement@1/trust_laws/trust_documents_are_strict
-      floors: '{".":37}'
+      floors: '{".":40}'
       corpus: |-
         . --exact hirsel.ai/statement@1/pae_laws/dsse_utf8_octet_counts
         . --exact hirsel.ai/statement@1/envelope_laws/dsse_spec_p256_vector_verifies

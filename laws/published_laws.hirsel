@@ -1,0 +1,98 @@
+fn ring() -> List[envelope.Key] {
+    let mut out: List[envelope.Key] = list.new()
+    list.push(mut out, envelope_laws.ed("a", published.KEY_A))
+    list.push(mut out, envelope_laws.ed("b", published.KEY_B))
+    list.push(
+        mut out,
+        envelope.Key(id: "c", public_key: EcdsaP256(envelope_laws.hex(published.KEY_C))),
+    )
+    take out
+}
+
+fn outcome(env: envelope.Envelope, threshold: u64) -> String {
+    match envelope.verify_threshold(env, ring(), threshold, envelope.defaults()) {
+        Ok(v) => {
+            let mut ids = ""
+            string.join(mut ids, v.key_ids, " ")
+            take ids
+        },
+        Error(ThresholdNotMet(verified: n, required: _)) => "!\(n)",
+        Error(_) => "refused",
+    }
+}
+
+/// Envelopes signed by Python cryptography, most after a DSSE reference test.
+@test
+fn signed_envelopes_match_their_verdicts() -> Result[(), String] {
+    for c in published.envelopes() {
+        let got = outcome(envelope_laws.parse(c.json), c.threshold)
+        if got != c.want {
+            return Error("\(c.name): \(got)")
+        }
+    }
+    Ok(())
+}
+
+/// No signature survives a change to any byte of what it covers, or of itself.
+@test
+fn every_altered_byte_is_noticed() -> Result[(), String] {
+    let cases = published.envelopes()
+    let env = envelope_laws.parse(cases[0].json)
+    for i in 0 .. list.len(env.payload) {
+        let mut bad = clone(env)
+        bad.payload[i] ^= 1
+        if outcome(bad, 1) != "!0" {
+            return Error("payload byte \(i)")
+        }
+    }
+    for n in 0 .. list.len(env.payload) {
+        let mut bad = clone(env)
+        list.truncate(mut bad.payload, n)
+        if outcome(bad, 1) != "!0" {
+            return Error("payload cut to \(n)")
+        }
+    }
+    for s in 0 .. list.len(env.signatures) {
+        for i in 0 .. list.len(env.signatures[s].sig) {
+            let mut bad = clone(env)
+            bad.signatures[s].sig[i] ^= 1
+            if outcome(bad, 3) != "!2" {
+                return Error("signature \(s) byte \(i)")
+            }
+        }
+        let mut bad = clone(env)
+        list.push(mut bad.signatures[s].sig, 0)
+        if outcome(bad, 3) != "!2" {
+            return Error("signature \(s) lengthened")
+        }
+    }
+    Ok(())
+}
+
+/// The specification's own examples. Those that shorten a digest are refused.
+@test
+fn specification_statements_read_as_printed() -> Result[(), String] {
+    for e in published.statements() {
+        match attestation.parse_statement(string.as_bytes(e.json), envelope.defaults()) {
+            Ok(s) => {
+                let mut got: List[String] = list.new()
+                for subject in s.subject {
+                    for d in subject.digest.entries {
+                        list.push(mut got, clone(subject.name))
+                        list.push(mut got, clone(d.algorithm))
+                        list.push(mut got, clone(d.value))
+                    }
+                }
+                list.push(mut got, clone(s.predicate_type))
+                if got != e.want || s.predicate != Some(clone(e.predicate)) {
+                    return Error("\(e.source) read differently")
+                }
+            },
+            Error(BadDigest(_, _)) => if list.len(e.want) > 0 {
+                return Error("\(e.source) refused")
+            },
+            Error(_) => return Error("\(e.source) refused for another reason"),
+        }
+    }
+    Ok(())
+}

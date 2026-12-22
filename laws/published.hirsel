@@ -1,0 +1,220 @@
+// Generated with Python cryptography 41.0.7. NOTICES.md names where the keys and cases come from.
+
+pub const KEY_A: String = "4f66dabebcf30628963786001984c0b75c175cdcf3bc4855933a2628f0cd0a0f"
+
+pub const KEY_B: String = "83005b60998a63675a27ff53030f7256119d980e9079b3ed121611be1edb0f89"
+
+pub const KEY_C: String =
+    "0470b61267214678a75636de5d5856e7bfa37d3721c2a1434b706e86648c4bc0df10f0c51d1dd38ec469039f2051489a4867faffa03102493c1f09885da20c1e2c"
+
+pub type Case {
+    name: String,
+    threshold: u64,
+    // The accepted keys, or "!" and how many verified.
+    want: String,
+    json: String
+}
+
+pub fn envelopes() -> List[Case] {
+    [
+        Case(
+            name: "three signers of two kinds",
+            threshold: 3,
+            want: "a b c",
+            json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"a\", \"sig\": \"Z7HstnKF30eJLIybaJP9QVhxJfg6w+M9Pr15pNF321l6Dknz2bJGBSWYGr1Mtfs6mZron3mmv40ajhN3DbN2Aw==\"}, {\"keyid\": \"b\", \"sig\": \"8NiT67xAvvRXx0yIPrz1Qc5semfjUCpGrJRIdAptYlqCkxpFPdzHidcdR8OKHhHG2JAd9u51zwprTJ0+NWOBAA==\"}, {\"keyid\": \"c\", \"sig\": \"i2olr+46vCVe2n0MGDQnkwMI8YtdBmJOAruthOTpooK43d5Eg2o6hjCYE+2VIHUA03OX2zJAZ7fKM7SP2qZLcA==\"}]}",
+        ),
+        Case(
+            name: "no key hints",
+            threshold: 3,
+            want: "a b c",
+            json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"sig\": \"KQN8RZumn0knUTJ5gEBuzRIhQLtNxLJAmeoWjUmeKO5Mcc8T3i1KfIkSeA1cPGmRrFB0TRoatCYO5WxxpSVa6A==\"}, {\"sig\": \"8NiT67xAvvRXx0yIPrz1Qc5semfjUCpGrJRIdAptYlqCkxpFPdzHidcdR8OKHhHG2JAd9u51zwprTJ0+NWOBAA==\"}, {\"sig\": \"Z7HstnKF30eJLIybaJP9QVhxJfg6w+M9Pr15pNF321l6Dknz2bJGBSWYGr1Mtfs6mZron3mmv40ajhN3DbN2Aw==\"}]}",
+        ),
+        Case(
+            name: "one bad signature beside a good one",
+            threshold: 1,
+            want: "a",
+            json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"a\", \"sig\": \"Z7HstnKF30eJLIybaJP9QVhxJfg6w+M9Pr15pNF321l6Dknz2bJGBSWYGr1Mtfs6mZron3mmv40ajhN3DbN2Aw==\"}, {\"keyid\": \"b\", \"sig\": \"Z7HstnKF30eJLIybaJP9QVhxJfg6w+M9Pr15pNF321l6Dknz2bJGBSWYGr1Mtfs6mZron3mmv40ajhN3DbN2Aw==\"}]}",
+        ),
+        Case(
+            name: "one bad signature leaves two short",
+            threshold: 2,
+            want: "!1",
+            json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"a\", \"sig\": \"Z7HstnKF30eJLIybaJP9QVhxJfg6w+M9Pr15pNF321l6Dknz2bJGBSWYGr1Mtfs6mZron3mmv40ajhN3DbN2Aw==\"}, {\"keyid\": \"b\", \"sig\": \"Z7HstnKF30eJLIybaJP9QVhxJfg6w+M9Pr15pNF321l6Dknz2bJGBSWYGr1Mtfs6mZron3mmv40ajhN3DbN2Aw==\"}]}",
+        ),
+        Case(
+            name: "a key outside the ring",
+            threshold: 1,
+            want: "!0",
+            json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"sig\": \"ULYeO+PxuLfSgi4I4y0r4OR5frtLSFQttWuXz6EqWNVaqR8vRNmTo2XjOcaw+AHDrlqLsHH13fWFOabaXWONiA==\"}]}",
+        ),
+        Case(
+            name: "a key outside the ring under a known hint",
+            threshold: 1,
+            want: "!0",
+            json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"c\", \"sig\": \"kwDHBl+hTiT0ocNglzxiaNdyjSwFuit+RnOqYOfqNYL6hTiswKEKIgcHFYsato6vljjBl8INYlKdPpvZ00vviw==\"}]}",
+        ),
+        Case(
+            name: "a good signature under another key's hint",
+            threshold: 1,
+            want: "!0",
+            json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"b\", \"sig\": \"Z7HstnKF30eJLIybaJP9QVhxJfg6w+M9Pr15pNF321l6Dknz2bJGBSWYGr1Mtfs6mZron3mmv40ajhN3DbN2Aw==\"}]}",
+        ),
+        Case(
+            name: "a hint nobody has",
+            threshold: 1,
+            want: "!0",
+            json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"not found\", \"sig\": \"Z7HstnKF30eJLIybaJP9QVhxJfg6w+M9Pr15pNF321l6Dknz2bJGBSWYGr1Mtfs6mZron3mmv40ajhN3DbN2Aw==\"}]}",
+        ),
+        Case(
+            name: "one P-256 signature in both its forms",
+            threshold: 2,
+            want: "!1",
+            json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"c\", \"sig\": \"7gw/qEKJrU9fYO5Jl87fBhiutLZw14uakUWJQtfoVnkOa1DK+UCZQF4vX/W58u8xBVYWGckvDJfCxkZ417u1Lg==\"}, {\"sig\": \"u3ZB5o1zFOJFCz0HMZdGQEHH7ZeckxfSKe+v9xlVg3Sdt3fPL9wsp8pnkUHaWUk8hhYZ/9/8JzeXxCCXBTUSuw==\"}]}",
+        ),
+        Case(
+            name: "a DER signature",
+            threshold: 1,
+            want: "!0",
+            json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"c\", \"sig\": \"MEUCIQCUX6+cVF0xqldYAPLSbhag+wNPnQ4B3DfGR9B9iY7cRAIgL8ZpeIxu6vAwRssoqYB/fZRE9E5/0Cq8aRT8PmjkTv4=\"}]}",
+        ),
+        Case(
+            name: "empty type and payload",
+            threshold: 2,
+            want: "a c",
+            json: "{\"payload\": \"\", \"payloadType\": \"\", \"signatures\": [{\"keyid\": \"a\", \"sig\": \"ap8WbajQpuB7XJ5nLJj3mxvIVITI+b21ey7/22PLpRyinfqRZtLgDVRAkzypGkbjBl0r7HQFwV6OOLT5ZHVoBQ==\"}, {\"keyid\": \"c\", \"sig\": \"LH+HLSxe1BUaU2FAMIOPvYJ6kFeH6wNPa/DBK5ldGTlnXbiIZX7ovSlFir6e6jy6pxwX9GHQZCBW+MEnny+e8g==\"}]}",
+        ),
+        Case(
+            name: "text outside ASCII, escaped",
+            threshold: 2,
+            want: "a c",
+            json: "{\"payload\": \"4LKg\", \"payloadType\": \"application/vnd.caf\\u00e9+json\", \"signatures\": [{\"keyid\": \"a\", \"sig\": \"6032TaFW+7g/0HDOOIWo2D3LLxZzzrgIXPE2lJ87nLteJujQZYX9q9uEeDlNgMg0cw+trlcdA2Z7hJ44Epi6BA==\"}, {\"keyid\": \"c\", \"sig\": \"mwC1xCttCglANzamTo14HLvpI0whvEPhaRQICqPKYkre0HzOeavEQ7fXWRY2GPxiieeQW9L/51T/wRi0DINERw==\"}]}",
+        ),
+        Case(
+            name: "text outside ASCII, as is",
+            threshold: 2,
+            want: "a c",
+            json: "{\"payload\": \"4LKg\", \"payloadType\": \"application/vnd.café+json\", \"signatures\": [{\"keyid\": \"a\", \"sig\": \"6032TaFW+7g/0HDOOIWo2D3LLxZzzrgIXPE2lJ87nLteJujQZYX9q9uEeDlNgMg0cw+trlcdA2Z7hJ44Epi6BA==\"}, {\"keyid\": \"c\", \"sig\": \"mWiUCliY/fYpbxEBnfpWaJ07ultcD3ojJMM9udHm2kRH6NEAB9Qp68YnU8QVuiR60v/agg8pw0pOkG8+YBXr/Q==\"}]}",
+        ),
+        Case(
+            name: "every byte, standard alphabet",
+            threshold: 2,
+            want: "a c",
+            json: "{\"payload\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"a\", \"sig\": \"DYhpS5BQlFTWcVEVUScQJQmgxStPEe2KUoKqaguHsO7CqZxp7xwevu+7DwyXF60bQ50bZKDEqlVP+jPO69RNBw==\"}, {\"keyid\": \"c\", \"sig\": \"CjDwxCiKMcOO6Qrv+10HOvueF890eee6vOJxUuZ/poLfUmUipmVblTlFksKOa7zXNtrMpzCmaiKA51Y0JifMWw==\"}]}",
+        ),
+        Case(
+            name: "every byte, URL alphabet",
+            threshold: 2,
+            want: "a c",
+            json: "{\"payload\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq-wsbKztLW2t7i5uru8vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t_g4eLj5OXm5-jp6uvs7e7v8PHy8_T19vf4-fr7_P3-_w==\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"a\", \"sig\": \"DYhpS5BQlFTWcVEVUScQJQmgxStPEe2KUoKqaguHsO7CqZxp7xwevu-7DwyXF60bQ50bZKDEqlVP-jPO69RNBw==\"}, {\"keyid\": \"c\", \"sig\": \"CjDwxCiKMcOO6Qrv-10HOvueF890eee6vOJxUuZ_poLfUmUipmVblTlFksKOa7zXNtrMpzCmaiKA51Y0JifMWw==\"}]}",
+        ),
+        Case(
+            name: "indented",
+            threshold: 2,
+            want: "a c",
+            json: "{\n  \"payload\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==\",\n  \"payloadType\": \"http://example.com/HelloWorld\",\n  \"signatures\": [\n    {\n      \"keyid\": \"a\",\n      \"sig\": \"DYhpS5BQlFTWcVEVUScQJQmgxStPEe2KUoKqaguHsO7CqZxp7xwevu+7DwyXF60bQ50bZKDEqlVP+jPO69RNBw==\"\n    },\n    {\n      \"keyid\": \"c\",\n      \"sig\": \"CjDwxCiKMcOO6Qrv+10HOvueF890eee6vOJxUuZ/poLfUmUipmVblTlFksKOa7zXNtrMpzCmaiKA51Y0JifMWw==\"\n    }\n  ]\n}",
+        ),
+    ]
+}
+
+pub type Example {
+    source: String,
+    // Name, algorithm and value of each digest in order, then the predicate type.
+    want: List[String],
+    predicate: String,
+    json: String
+}
+
+/// The complete statements printed in the in-toto specification.
+pub fn statements() -> List[Example] {
+    [
+        Example(
+            source: "cyclonedx.md 1",
+            want: [
+                "acme-library-1.0.0.bin",
+                "sha256",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "https://cyclonedx.org/bom/v1",
+            ],
+            predicate: "{\n    \"bomFormat\": \"CycloneDX\",\n    \"specVersion\": \"1.4\",\n    \"serialNumber\": \"urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79\",\n    \"version\": 1,\n    \"metadata\": {\n      \"component\": {\n        \"type\": \"library\",\n        \"name\": \"acme-library\",\n        \"version\": \"1.0.0\",\n        \"hashes\": [\n          {\n            \"alg\": \"SHA-256\",\n            \"content\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n          }\n        ]\n      }\n    },\n    \"components\": []\n  }",
+            json: "{\n  \"_type\": \"https://in-toto.io/Statement/v1\",\n  \"subject\": [\n    {\n      \"name\": \"acme-library-1.0.0.bin\",\n      \"digest\": {\n        \"sha256\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n      }\n    }\n  ],\n  \"predicateType\": \"https://cyclonedx.org/bom/v1\",\n  \"predicate\": {\n    \"bomFormat\": \"CycloneDX\",\n    \"specVersion\": \"1.4\",\n    \"serialNumber\": \"urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79\",\n    \"version\": 1,\n    \"metadata\": {\n      \"component\": {\n        \"type\": \"library\",\n        \"name\": \"acme-library\",\n        \"version\": \"1.0.0\",\n        \"hashes\": [\n          {\n            \"alg\": \"SHA-256\",\n            \"content\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n          }\n        ]\n      }\n    },\n    \"components\": []\n  }\n}",
+        ),
+        Example(
+            source: "reference.md 1",
+            want: [
+                "registry.example.com/my-project/my-image",
+                "sha256",
+                "886a77e9b9c993e221d1843e3af5b1fbeea26d8962995e8562174a6aba0c7cc9",
+                "https://in-toto.io/attestation/reference/v0.1",
+            ],
+            predicate: "{\n    \"attester\": {\n      \"id\": \"https://my-builder.com/v1\"\n    },\n    \"references\": [{\n      \"downloadLocation\": \"https://cloud.com/my-sboms/sbom.spdx.json\",\n      \"digest\": {\n        \"sha256\": \"3b0d19b348f1e46a571c6e9df32897637c20dd9803261c2fc9cbe38b0c8422c4\"\n      },\n      \"mediaType\": \"application/spdx+json\"\n    }]\n  }",
+            json: "{\n  \"_type\": \"https://in-toto.io/Statement/v1\",\n  \"subject\": [{\n    \"name\": \"registry.example.com/my-project/my-image\",\n    \"digest\": {\n      \"sha256\": \"886a77e9b9c993e221d1843e3af5b1fbeea26d8962995e8562174a6aba0c7cc9\"\n    }\n  }],\n  \"predicateType\": \"https://in-toto.io/attestation/reference/v0.1\",\n  \"predicate\": {\n    \"attester\": {\n      \"id\": \"https://my-builder.com/v1\"\n    },\n    \"references\": [{\n      \"downloadLocation\": \"https://cloud.com/my-sboms/sbom.spdx.json\",\n      \"digest\": {\n        \"sha256\": \"3b0d19b348f1e46a571c6e9df32897637c20dd9803261c2fc9cbe38b0c8422c4\"\n      },\n      \"mediaType\": \"application/spdx+json\"\n    }]\n  }\n}",
+        ),
+        Example(
+            source: "reference.md 2",
+            want: [
+                "foo.deb",
+                "sha256",
+                "f1847f7e67aa18d0063fda3cbde8b61f84384fbf35c3dd4cfa8c4822400b5a64",
+                "bar.deb",
+                "sha256",
+                "680177210742d53016820ec118b6d7dd0be62758ad6d7f503e96927ced4809b4",
+                "https://in-toto.io/attestation/reference/v0.1",
+            ],
+            predicate: "{\n    \"attester\": {\n      \"id\": \"https://my-builder.com/v1\"\n    },\n    \"references\": [{\n      \"downloadLocation\": \"https://cloud.com/my-sboms/sbom.spdx.json\",\n      \"digest\": {\n        \"sha256\": \"3b0d19b348f1e46a571c6e9df32897637c20dd9803261c2fc9cbe38b0c8422c4\"\n      },\n      \"mediaType\": \"application/spdx+json\"\n    }]\n  }",
+            json: "{\n  \"_type\": \"https://in-toto.io/Statement/v1\",\n  \"subject\": [\n    {\n      \"name\": \"foo.deb\",\n      \"digest\": {\n        \"sha256\": \"f1847f7e67aa18d0063fda3cbde8b61f84384fbf35c3dd4cfa8c4822400b5a64\"\n      }\n    },\n    {\n      \"name\": \"bar.deb\",\n      \"digest\": {\n        \"sha256\": \"680177210742d53016820ec118b6d7dd0be62758ad6d7f503e96927ced4809b4\"\n      }\n    }\n  ],\n  \"predicateType\": \"https://in-toto.io/attestation/reference/v0.1\",\n  \"predicate\": {\n    \"attester\": {\n      \"id\": \"https://my-builder.com/v1\"\n    },\n    \"references\": [{\n      \"downloadLocation\": \"https://cloud.com/my-sboms/sbom.spdx.json\",\n      \"digest\": {\n        \"sha256\": \"3b0d19b348f1e46a571c6e9df32897637c20dd9803261c2fc9cbe38b0c8422c4\"\n      },\n      \"mediaType\": \"application/spdx+json\"\n    }]\n  }\n}",
+        ),
+        Example(
+            source: "release.md 1",
+            want: [],
+            predicate: "{\n    \"purl\": \"pkg:npm/@angular/http@7.2.16\",\n    \"packageId\": \"1234567890\"\n  }",
+            json: "{\n  \"_type\": \"https://in-toto.io/Statement/v1\",\n  \"subject\": [\n    {\n      \"name\": \"http-7.2.16.tgz\",\n      \"digest\": {\n        \"sha256\": \"4faeb1b2...\"\n      }\n    }\n  ],\n  \"predicateType\": \"https://in-toto.io/attestation/release/v0.1\",\n  \"predicate\": {\n    \"purl\": \"pkg:npm/@angular/http@7.2.16\",\n    \"packageId\": \"1234567890\"\n  }\n}",
+        ),
+        Example(
+            source: "release.md 2",
+            want: [],
+            predicate: "{\n    \"purl\": \"pkg:pypi/urllib3@2.1.0\"\n  }",
+            json: "{\n  \"_type\": \"https://in-toto.io/Statement/v1\",\n  \"subject\": [\n    {\n      \"name\": \"urllib3-2.1.0.tar.gz\",\n      \"digest\": {\n        \"sha256\": \"df7aa8af...\"\n      }\n    },\n    {\n      \"name\": \"urllib3-2.1.0-py3-none-any.whl\",\n      \"digest\": {\n        \"sha256\": \"55901e91...\"\n      }\n    }\n  ],\n  \"predicateType\": \"https://in-toto.io/attestation/release/v0.1\",\n  \"predicate\": {\n    \"purl\": \"pkg:pypi/urllib3@2.1.0\"\n  }\n}",
+        ),
+        Example(
+            source: "release.md 3",
+            want: [],
+            predicate: "{\n    \"purl\": \"pkg:oci/my-image@sha256%3Afedcba09?repository_url=registry.example.com/my-project/my-image&tag=v1.2.3\"\n  }",
+            json: "{\n  \"_type\": \"https://in-toto.io/Statement/v1\",\n  \"subject\": [\n    {\n      \"name\": \"registry.example.com/my-project/my-image\",\n      \"digest\": {\n        \"sha256\": \"fedcba09...\"\n      }\n    }\n  ],\n  \"predicateType\": \"https://in-toto.io/attestation/release/v0.1\",\n  \"predicate\": {\n    \"purl\": \"pkg:oci/my-image@sha256%3Afedcba09?repository_url=registry.example.com/my-project/my-image&tag=v1.2.3\"\n  }\n}",
+        ),
+        Example(
+            source: "release.md 4",
+            want: [],
+            predicate: "{\n    \"name\": \"semver\",\n    \"version\": \"7.5.4\",\n    \"registry\": \"https://registry.npmjs.org\"\n  }",
+            json: "{\n  \"_type\": \"https://in-toto.io/Statement/v1\",\n  \"subject\": [\n    {\n      \"name\": \"pkg:npm/semver@7.5.4\",\n      \"digest\": {\n        \"sha512\": \"d5b09211...\"\n      }\n    }\n  ],\n  \"predicateType\":\n    \"https://github.com/npm/attestation/tree/main/specs/publish/v0.1\",\n  \"predicate\": {\n    \"name\": \"semver\",\n    \"version\": \"7.5.4\",\n    \"registry\": \"https://registry.npmjs.org\"\n  }\n}",
+        ),
+        Example(
+            source: "svr.md 1",
+            want: [],
+            predicate: "{\n    \"verifier\": {\n      \"id\": \"https://example.com/publication_verifier/v2\",\n      \"policies\": []\n    },\n    \"timeCreated\": \"1985-04-12T23:20:50.52Z\",\n    \"properties\": [\n      \"SLSA_BUILD_LEVEL_3\",\n      \"SLSA_SOURCE_LEVEL_3\",\n      \"ORG_SOURCE_STATIC_ANALYSIS\",\n      \"CONFORMA_HERMETIC_BUILD_TASK\",\n      \"COMPANY_RELEASE_APPROVED\"\n    ]\n  }",
+            json: "{\n  \"_type\": \"https://in-toto.io/Statement/v1\",\n  \"subject\": [\n    {\n      \"name\": \"static\",\n      \"digest\": {\"sha256\": \"3A244fd47e07d10...\"}\n    }\n  ],\n  \"predicateType\": \"https://in-toto.io/attestation/svr/v0.2\",\n  \"predicate\": {\n    \"verifier\": {\n      \"id\": \"https://example.com/publication_verifier/v2\",\n      \"policies\": []\n    },\n    \"timeCreated\": \"1985-04-12T23:20:50.52Z\",\n    \"properties\": [\n      \"SLSA_BUILD_LEVEL_3\",\n      \"SLSA_SOURCE_LEVEL_3\",\n      \"ORG_SOURCE_STATIC_ANALYSIS\",\n      \"CONFORMA_HERMETIC_BUILD_TASK\",\n      \"COMPANY_RELEASE_APPROVED\"\n    ]\n  }\n}",
+        ),
+        Example(
+            source: "svr.md 2",
+            want: [],
+            predicate: "{\n    \"verifier\": {\n      \"id\": \"https://example.com/security_scanner/v3\",\n      \"policies\": []\n    },\n    \"timeCreated\": \"2024-03-15T10:30:00Z\",\n    \"properties\": [\n      \"VERIFIER_VULN_SCANNED_1\",\n      \"VERIFIER_NO_CRITICAL_VULNERABILITIES\",\n      \"VERIFIER_NO_HIGH_VULNERABILITIES\"\n    ]\n  }",
+            json: "{\n  \"_type\": \"https://in-toto.io/Statement/v1\",\n  \"subject\": [\n    {\n      \"name\": \"myapp\",\n      \"digest\": {\"sha256\": \"5d5b09f6dcb2d53...\"}\n    }\n  ],\n  \"predicateType\": \"https://in-toto.io/attestation/svr/v0.2\",\n  \"predicate\": {\n    \"verifier\": {\n      \"id\": \"https://example.com/security_scanner/v3\",\n      \"policies\": []\n    },\n    \"timeCreated\": \"2024-03-15T10:30:00Z\",\n    \"properties\": [\n      \"VERIFIER_VULN_SCANNED_1\",\n      \"VERIFIER_NO_CRITICAL_VULNERABILITIES\",\n      \"VERIFIER_NO_HIGH_VULNERABILITIES\"\n    ]\n  }\n}",
+        ),
+        Example(
+            source: "svr.md 3",
+            want: [],
+            predicate: "{\n    \"verifier\": {\n      \"id\": \"https://example.com/policy_engine/v1\",\n      \"policies\": [\n        {\n          \"uri\": \"https://example.com/policies/production-deployment\",\n          \"digest\": {\"sha256\": \"789abc012def...\"}\n        }\n      ]\n    },\n    \"timeCreated\": \"2024-03-15T14:22:00Z\",\n    \"properties\": [\n      \"SLSA_BUILD_LEVEL_3\",\n      \"EXAMPLE_DEPLOYMENT_APPROVED\"\n    ]\n  }",
+            json: "{\n  \"_type\": \"https://in-toto.io/Statement/v1\",\n  \"subject\": [\n    {\n      \"name\": \"webapp\",\n      \"digest\": {\"sha256\": \"abc123def456...\"}\n    }\n  ],\n  \"predicateType\": \"https://in-toto.io/attestation/svr/v0.2\",\n  \"predicate\": {\n    \"verifier\": {\n      \"id\": \"https://example.com/policy_engine/v1\",\n      \"policies\": [\n        {\n          \"uri\": \"https://example.com/policies/production-deployment\",\n          \"digest\": {\"sha256\": \"789abc012def...\"}\n        }\n      ]\n    },\n    \"timeCreated\": \"2024-03-15T14:22:00Z\",\n    \"properties\": [\n      \"SLSA_BUILD_LEVEL_3\",\n      \"EXAMPLE_DEPLOYMENT_APPROVED\"\n    ]\n  }\n}",
+        ),
+        Example(
+            source: "test-result.md 1",
+            want: [
+                "",
+                "gitCommit",
+                "d20ace7968ba43c0219f62d71334c1095bab1602",
+                "https://in-toto.io/attestation/test-result/v0.1",
+            ],
+            predicate: "{\n        \"result\": \"PASSED\",\n        \"configuration\": [{\n            \"name\": \".github/workflows/ci.yml\",\n            \"downloadLocation\": \"https://github.com/in-toto/in-toto/blob/d20ace7968ba43c0219f62d71334c1095bab1602/.github/workflows/ci.yml\",\n            \"digest\": {\n                \"gitBlob\": \"ebe4add40f63c3c98bc9b32ff1e736f04120b023\"\n            }\n        }],\n        \"url\": \"https://github.com/in-toto/in-toto/actions/runs/4425592351\",\n        \"passedTests\": [\n            \"build (3.7, ubuntu-latest, py)\",\n            \"build (3.7, macos-latest, py)\",\n            \"build (3.7, windows-latest, py)\",\n            \"build (3.8, ubuntu-latest, py)\",\n            \"build (3.8, macos-latest, py)\",\n            \"build (3.8, windows-latest, py)\",\n            \"build (3.9, ubuntu-latest, py)\",\n            \"build (3.9, macos-latest, py)\",\n            \"build (3.9, windows-latest, py)\",\n            \"build (3.10, ubuntu-latest, py)\",\n            \"build (3.10, macos-latest, py)\",\n            \"build (3.10, windows-latest, py)\",\n            \"build (3.x, ubuntu-latest, lint)\"\n        ],\n        \"warnedTests\": [],\n        \"failedTests\": []\n    }",
+            json: "{\n    \"_type\": \"https://in-toto.io/Statement/v1\",\n    \"subject\": [\n        {\n            \"digest\": {\n                \"gitCommit\": \"d20ace7968ba43c0219f62d71334c1095bab1602\"\n            }\n        }\n    ],\n    \"predicateType\": \"https://in-toto.io/attestation/test-result/v0.1\",\n    \"predicate\": {\n        \"result\": \"PASSED\",\n        \"configuration\": [{\n            \"name\": \".github/workflows/ci.yml\",\n            \"downloadLocation\": \"https://github.com/in-toto/in-toto/blob/d20ace7968ba43c0219f62d71334c1095bab1602/.github/workflows/ci.yml\",\n            \"digest\": {\n                \"gitBlob\": \"ebe4add40f63c3c98bc9b32ff1e736f04120b023\"\n            }\n        }],\n        \"url\": \"https://github.com/in-toto/in-toto/actions/runs/4425592351\",\n        \"passedTests\": [\n            \"build (3.7, ubuntu-latest, py)\",\n            \"build (3.7, macos-latest, py)\",\n            \"build (3.7, windows-latest, py)\",\n            \"build (3.8, ubuntu-latest, py)\",\n            \"build (3.8, macos-latest, py)\",\n            \"build (3.8, windows-latest, py)\",\n            \"build (3.9, ubuntu-latest, py)\",\n            \"build (3.9, macos-latest, py)\",\n            \"build (3.9, windows-latest, py)\",\n            \"build (3.10, ubuntu-latest, py)\",\n            \"build (3.10, macos-latest, py)\",\n            \"build (3.10, windows-latest, py)\",\n            \"build (3.x, ubuntu-latest, lint)\"\n        ],\n        \"warnedTests\": [],\n        \"failedTests\": []\n    }\n}",
+        ),
+    ]
+}

@@ -35,7 +35,9 @@ takes an explicit `now_unix_s`, and every parser is capped by `Limits`.
   keyring must have unique ids and unique public keys. `keyid` is only a hint:
   a hinted signature is tried against the keys with that id, and an unhinted
   one against all keys. Keys are `Ed25519` (32 bytes, weak points refused) or
-  `EcdsaP256` (65-byte uncompressed SEC1, raw `r||s` over SHA-256).
+  `EcdsaP256` (65-byte uncompressed SEC1, raw `r||s` over SHA-256). An ASN.1
+  DER signature, which the Go and Python DSSE libraries write for ECDSA keys,
+  does not verify.
 - `envelope.verify_ed25519(env, public_key, limits)` is the single-key case.
   It ignores hints and returns the payload.
 - `envelope.verify_signature`, `envelope.decode_payload`,
@@ -130,6 +132,11 @@ requires every export to reach no authority.
 - The in-toto attestation Go reference statement and its digest-length table
   (`go/v1/resource_descriptor.go`), with the writer's output equal to the
   reference bytes.
+- [Published cases](laws/published.hirsel) after the Go and Python DSSE
+  libraries' own tests: several signers, hints, a wrong key, one bad signature
+  among good ones, and both forms of one P-256 signature.
+- The complete statements printed in the in-toto specification. Seven of them
+  shorten a digest to a placeholder and are refused.
 - Offline Ed25519 envelopes, roots and delegations in [vectors](laws/vectors.hirsel) use public test seeds and an independent Python cryptography oracle.
 
 [Packed example](examples/consumer/main.hirsel) · [Workflow](.github/workflows/laws.yml)
