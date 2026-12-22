@@ -1,0 +1,71 @@
+fn bytes_of(text: String) -> Bytes {
+    if text == "-" {
+        return list.new()
+    }
+    envelope_laws.hex(text)
+}
+
+/// Every Wycheproof verdict on a DER signature, including each malformed encoding.
+@test
+fn der_signatures_match_wycheproof() -> Result[(), String] {
+    let mut keys: List[envelope.PublicKey] = list.new()
+    for k in wycheproof.keys() {
+        list.push(mut keys, EcdsaP256(envelope_laws.hex(k)))
+    }
+    for row in wycheproof.p256_der() {
+        let mut cells: List[String] = list.new()
+        let mut at = 0u64
+        while let Some((cell, next)) = std.string.next_split(row, at, " ") {
+            list.push(mut cells, clone(cell))
+            at = next
+        }
+        let mut key = 0u64
+        for c in string.as_bytes(cells[2]) {
+            key = key * 10 + int.widen(c - b'0')
+        }
+        let good = envelope.verify_signature(keys[key], bytes_of(cells[3]), bytes_of(cells[4]))
+        if good != (cells[1] == "valid") {
+            return Error("tcId \(cells[0]) is \(cells[1])")
+        }
+    }
+    Ok(())
+}
+
+type Reading {
+    key: String,
+    sig: String,
+    good: bool
+}
+
+/// Keys recovered from chosen numbers, so that 64 bytes which are also well-formed DER
+/// verify in one form only. OpenSSL confirmed both verdicts of each.
+@test
+fn sixty_four_bytes_are_only_ever_raw() -> Result[(), String] {
+    let readings = [
+        // Good as DER, bad as raw.
+        Reading(
+            key: "0472e1bda19079b0bbdd06d88074ddeacee84f963d85ab316d80130042449c7d8a2aa90237773db044f333f2165aa09406ec12136dac94b16b1128ab511f85de1f",
+            sig: "303e021909f653ebced6e3c434467e25496a358bb0852b3a91c4837a3a022100d5a4d2ca1932ff2ea339944f089abcc5717a5f7f554704c8bbfa629c0f8546a1",
+            good: false,
+        ),
+        // The same r and s, raw.
+        Reading(
+            key: "0472e1bda19079b0bbdd06d88074ddeacee84f963d85ab316d80130042449c7d8a2aa90237773db044f333f2165aa09406ec12136dac94b16b1128ab511f85de1f",
+            sig: "0000000000000009f653ebced6e3c434467e25496a358bb0852b3a91c4837a3ad5a4d2ca1932ff2ea339944f089abcc5717a5f7f554704c8bbfa629c0f8546a1",
+            good: true,
+        ),
+        // Good as raw, bad as DER.
+        Reading(
+            key: "046c1f20a140503c18259f645a3ba7853140cbf408cf5aa5343d4f770130a93fa10ae614dc9bf6bf5ffef5a124d91984ab1eed0cd90fd64d640008639f218b99a4",
+            sig: "303e021c7b09bf3af5b2b241411aa8d5acc747fd4ef1dfb3e52df64004fd077b021e4959ce4a8d67c460fe844af80c20fcb077e86b7e223018e5625dcc0d40de",
+            good: true,
+        ),
+    ]
+    for r in readings {
+        let key: envelope.PublicKey = EcdsaP256(envelope_laws.hex(r.key))
+        if envelope.verify_signature(key, b"one reading", envelope_laws.hex(r.sig)) != r.good {
+            return Error(clone(r.sig))
+        }
+    }
+    Ok(())
+}

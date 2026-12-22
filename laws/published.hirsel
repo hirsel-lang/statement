@@ -66,7 +66,7 @@ pub fn envelopes() -> List[Case] {
             json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"not found\", \"sig\": \"Z7HstnKF30eJLIybaJP9QVhxJfg6w+M9Pr15pNF321l6Dknz2bJGBSWYGr1Mtfs6mZron3mmv40ajhN3DbN2Aw==\"}]}",
         ),
         Case(
-            name: "one P-256 signature in both its forms",
+            name: "one P-256 signature and its negated twin",
             threshold: 2,
             want: "!1",
             json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"c\", \"sig\": \"7gw/qEKJrU9fYO5Jl87fBhiutLZw14uakUWJQtfoVnkOa1DK+UCZQF4vX/W58u8xBVYWGckvDJfCxkZ417u1Lg==\"}, {\"sig\": \"u3ZB5o1zFOJFCz0HMZdGQEHH7ZeckxfSKe+v9xlVg3Sdt3fPL9wsp8pnkUHaWUk8hhYZ/9/8JzeXxCCXBTUSuw==\"}]}",
@@ -74,8 +74,44 @@ pub fn envelopes() -> List[Case] {
         Case(
             name: "a DER signature",
             threshold: 1,
-            want: "!0",
+            want: "c",
             json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"c\", \"sig\": \"MEUCIQCUX6+cVF0xqldYAPLSbhag+wNPnQ4B3DfGR9B9iY7cRAIgL8ZpeIxu6vAwRssoqYB/fZRE9E5/0Cq8aRT8PmjkTv4=\"}]}",
+        ),
+        Case(
+            name: "70 bytes of DER from go-securesystemslib",
+            threshold: 1,
+            want: "c",
+            json: "{\"payloadType\":\"http://example.com/HelloWorld\",\"payload\":\"aGVsbG8gd29ybGQ=\",\"signatures\":[{\"keyid\":\"c\",\"sig\":\"MEQCIEhTjW+qC6ixnex8RvNlOOjl4mZU/6qIXiRAvT9wECTLAiAhJrv6BX+ozsH28afu1GjhCyJbdSSpStmME4dOKDttsQ==\"}]}",
+        ),
+        Case(
+            name: "71 bytes of DER from go-securesystemslib",
+            threshold: 1,
+            want: "c",
+            json: "{\"payloadType\":\"http://example.com/HelloWorld\",\"payload\":\"aGVsbG8gd29ybGQ=\",\"signatures\":[{\"keyid\":\"c\",\"sig\":\"MEUCIQDMz+R7ob9x26RVZzcTreCV6/+krOGUuYbdnTu+7G/1wgIgBS7BNMwMn1qQjRd4cyI/qpkSQ0unw57ZIGBfipwjlJQ=\"}]}",
+        ),
+        Case(
+            name: "72 bytes of DER from go-securesystemslib",
+            threshold: 1,
+            want: "c",
+            json: "{\"payloadType\":\"http://example.com/HelloWorld\",\"payload\":\"aGVsbG8gd29ybGQ=\",\"signatures\":[{\"keyid\":\"c\",\"sig\":\"MEYCIQCla3146DgqNdrE8onWdkoOspaKNWZiOE1w2kymXm+b/AIhAO4YzxGVEW1Syof8J5SefeApewpIDRWQYKJJwZkO3YWE\"}]}",
+        ),
+        Case(
+            name: "70 bytes of DER from securesystemslib",
+            threshold: 1,
+            want: "c",
+            json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"c\", \"sig\": \"MEQCIDNaIuegjrT2ERcxHNne0lcUlCDFoOBJ+XlOpa0/0M6BAiBY9iTphVnw+Bu/WIMYwmfVxn8HMrVyjcyPpTa5liEIJw==\"}]}",
+        ),
+        Case(
+            name: "71 bytes of DER from securesystemslib",
+            threshold: 1,
+            want: "c",
+            json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"c\", \"sig\": \"MEUCIQDXHLkV5KEzLomMCHn050GGg0tt8TjCrusK6KsI5f9OiQIgMdKjzEc4XzbIUJYkhW9i9hyizT1VGPTC4F5d8P3/rfA=\"}]}",
+        ),
+        Case(
+            name: "72 bytes of DER from securesystemslib",
+            threshold: 1,
+            want: "c",
+            json: "{\"payload\": \"aGVsbG8gd29ybGQ=\", \"payloadType\": \"http://example.com/HelloWorld\", \"signatures\": [{\"keyid\": \"c\", \"sig\": \"MEYCIQClCPqNgAKpdKWlZhGVrD6eERGy04PNKV7hm6bS8r84jQIhAOr+uql/Ajxu6sT+mIpZVePDAV4qXT+d7LbUCF0qQCSH\"}]}",
         ),
         Case(
             name: "empty type and payload",

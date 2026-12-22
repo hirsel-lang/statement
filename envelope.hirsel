@@ -63,7 +63,8 @@ pub type Key {
 }
 
 /// Ed25519 keys are 32 bytes. ECDSA P-256 keys are 65-byte uncompressed SEC 1 points
-/// and their signatures 64-byte IEEE P1363 `r || s` over SHA-256.
+/// and their signatures are over SHA-256: 64 bytes are always IEEE P1363 `r || s`, and
+/// any other length is strict ASN.1 DER.
 pub type PublicKey = Ed25519(Bytes) | EcdsaP256(Bytes)
 
 /// Why a threshold verification was refused. InvalidThreshold: zero or larger than the
@@ -220,7 +221,17 @@ pub fn decode_payload(env: Envelope, limits: Limits) -> Result[Bytes, VerifyErro
 pub fn verify_signature(key: PublicKey, message: Bytes, sig: Bytes) -> bool {
     match key {
         Ed25519(pk) => list.len(pk) == 32 && ed25519.verify(pk, message, sig),
-        EcdsaP256(pk) => list.len(pk) == 65 && pk[0] == 4u8 && p256.verify(pk, message, sig),
+        EcdsaP256(pk) => list.len(pk) == 65 && pk[0] == 4u8 && p256_signed(pk, message, sig),
+    }
+}
+
+// Length alone picks the form, so no signature has two readings. DER of 64 bytes needs r
+// and s about 48 bits short between them, which honest signers never produce.
+fn p256_signed(pk: Bytes, message: Bytes, sig: Bytes) -> bool {
+    if list.len(sig) == 64 {
+        p256.verify(pk, message, sig)
+    } else {
+        p256.verify_der(pk, message, sig)
     }
 }
 
