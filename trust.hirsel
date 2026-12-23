@@ -123,9 +123,6 @@ pub type Error =
     | Equivocation(String)
     | BadRotation(u64)
 
-// ---------------------------------------------------------------------------------
-// Scope patterns
-
 /// A scope pattern is a non-empty string of printable ASCII. A final `*` makes it a
 /// prefix pattern: `release/*` names every scope that starts with `release/`, and `*`
 /// names every scope. No other byte is special.
@@ -174,9 +171,6 @@ fn all_within(children: List[String], parents: List[String]) -> bool {
     }
     true
 }
-
-// ---------------------------------------------------------------------------------
-// Documents
 
 type Seen {
     doc_type: Option[String],
@@ -543,9 +537,6 @@ pub fn parse_delegation(payload: Bytes, limits: envelope.Limits) -> Result[Deleg
         digest: take digest,
     ))
 }
-
-// ---------------------------------------------------------------------------------
-// Verification
 
 fn is_revoked(revoked: List[Bytes], pk: Bytes) -> bool {
     for r in revoked {

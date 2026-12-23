@@ -1,6 +1,6 @@
 # Hirsel statement
 
-`hirsel.ai/statement@1.0.0` parses and verifies bounded DSSE signed envelopes,
+`hirsel.ai/statement@1` parses and verifies bounded DSSE signed envelopes,
 in-toto statements and delegated Ed25519 trust chains. It depends only on
 toolchain `std@1`, is pure, and reads no ambient clock: every expiry check
 takes an explicit `now_unix_s`, and every parser is capped by `Limits`.

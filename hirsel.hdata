@@ -1,6 +1,6 @@
 pkg_v1.Package(
     name: "hirsel.ai/statement",
-    version: "1.0.0",
+    version: "1.0.1",
     min_hirsel: "0.5.0",
     description: Some("Bounded DSSE signed envelopes, in-toto statements, domain separation, and delegated Ed25519 trust chains with threshold and rollback checks."),
     topics: Some(["dsse", "in-toto", "signature", "ed25519", "trust"]),
