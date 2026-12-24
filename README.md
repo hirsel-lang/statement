@@ -114,7 +114,7 @@ hirsel test . --all --frozen --rerun --test-timeout 300 -j 2
 
 CI runs the laws, packs this package, and verifies the downstream
 example against the archive. The shared consumer audit in
-[testing](https://github.com/hirsel-lang/testing/tree/e5cdc5b55c300f0ea3665cba276db0fedf40c428/tools/consumer)
+[testing](https://github.com/hirsel-lang/testing/tree/main/tools/consumer)
 requires every export to reach no authority.
 
 | Module | Reached authority |
