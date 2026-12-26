@@ -50,5 +50,17 @@ fn push_be64(mut out: Bytes, n: u64) {
 }
 
 fn push_decimal(mut out: Bytes, n: u64) {
-    list.append(mut out, string.as_bytes("\(n)"))
+    if n < 10 {
+        list.push(mut out, int.narrow(48u64 + n))
+        return
+    }
+    let mut v = n
+    let mut buf: Inline[u8, 20] = [0u8; 20]
+    let mut pos: u64 = 20
+    while v > 0 {
+        pos -= 1
+        buf[pos] = int.narrow(48u64 + (v % 10))
+        v /= 10
+    }
+    let _ = bytebuf.append_inline(mut out, buf, pos, 20)
 }

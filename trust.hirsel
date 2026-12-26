@@ -132,12 +132,37 @@ pub fn valid_scope(pattern: String) -> bool {
     if n == 0 {
         return false
     }
-    for i in 0 .. n {
-        if b[i] < 33u8 || b[i] > 126u8 || (b[i] == b'*' && i + 1 != n) {
+    let last = b[n - 1]
+    if last < 33u8 || last > 126u8 {
+        return false
+    }
+    let prefix = n - 1
+    if prefix >= 16 {
+        return valid_scope_wide(b, prefix)
+    }
+    for i in 0 .. prefix {
+        let c = b[i]
+        if c < 33u8 || c > 126u8 || c == b'*' {
             return false
         }
     }
     true
+}
+
+fn valid_scope_wide(b: Bytes, prefix: u64) -> bool noalloc {
+    let lo: Simd[u8, 16] = simd.splat(33u8)
+    let hi: Simd[u8, 16] = simd.splat(126u8)
+    let star: Simd[u8, 16] = simd.splat(b'*')
+    let mut i: u64 = 0
+    while i + 16 <= prefix {
+        let v: Simd[u8, 16] = list.lanes(b, i)
+        if simd.any(simd.lt(v, lo) | simd.lt(hi, v) | simd.eq(v, star)) {
+            return false
+        }
+        i += 16
+    }
+    let tail: Simd[u8, 16] = list.lanes(b, prefix - 16)
+    !simd.any(simd.lt(tail, lo) | simd.lt(hi, tail) | simd.eq(tail, star))
 }
 
 /// Whether every scope `child` names is also named by `parent`. A concrete child is

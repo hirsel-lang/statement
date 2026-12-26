@@ -100,6 +100,8 @@ type RawSignature {
     duplicate: Option[String],
 }
 
+const KEYRING_INDEX_THRESHOLD: u64 = 16
+
 /// Parses a DSSE JSON envelope. The document must be at most `max_envelope_bytes`, UTF-8,
 /// one JSON object with exactly one each of `payloadType` (string), `payload` (base64
 /// string) and `signatures` (non-empty array of objects with one `sig` and at most one
@@ -134,7 +136,7 @@ pub fn parse_json(input: Bytes, limits: Limits) -> Result[Envelope, ParseError] 
     let Some(payload_text) = payload_text else {
         return Error(MissingField("payload"))
     }
-    let Some(raw) = raw else {
+    let Some(take raw) = raw else {
         return Error(MissingField("signatures"))
     }
     if list.is_empty(raw) {
@@ -150,18 +152,19 @@ pub fn parse_json(input: Bytes, limits: Limits) -> Result[Envelope, ParseError] 
         return Error(PayloadTooLarge(list.len(payload)))
     }
     let mut signatures: List[Signature] = list.with_capacity(list.len(raw))
-    for r in raw {
-        if let Some(name) = r.duplicate {
-            return Error(DuplicateField(clone(name)))
+    for take r in take raw {
+        let RawSignature(key_id: key_id, sig: sig_text, duplicate: duplicate) = take r
+        if let Some(take name) = duplicate {
+            return Error(DuplicateField(take name))
         }
-        let Some(sig_text) = r.sig else {
+        let Some(sig_text) = sig_text else {
             return Error(MissingField("sig"))
         }
         let Ok(sig) = decode_base64(string.as_bytes(sig_text)) else {
             return Error(BadBase64("sig"))
         }
-        let key_id = match r.key_id {
-            Some(k) => clone(k),
+        let key_id = match key_id {
+            Some(take k) => take k,
             None => string.new(),
         }
         list.push(mut signatures, Signature(key_id: take key_id, sig: take sig))
@@ -181,7 +184,15 @@ pkg fn json_capacity(n: u64) -> u64 noalloc {
 /// `payload`, `signatures`, standard padded base64, and `keyid` omitted when empty.
 /// `parse_json` reads back an equal envelope.
 pub fn to_json(env: Envelope) -> String {
-    let mut out = string.with_capacity(json_capacity(list.len(env.payload)))
+    let mut capacity = int.saturating_add(
+        json_capacity(list.len(env.payload)),
+        string.byte_len(env.payload_type),
+    )
+    for s in env.signatures {
+        let text = int.saturating_add(json_capacity(list.len(s.sig)), string.byte_len(s.key_id))
+        capacity = int.saturating_add(capacity, text)
+    }
+    let mut out = string.with_capacity(capacity)
     string.push(mut out, "{\"payloadType\":")
     std.json.push_quoted(mut out, env.payload_type)
     string.push(mut out, ",\"payload\":\"")
@@ -286,7 +297,7 @@ pub fn verify_threshold(
     }
     let message = pae.encode(env.payload_type, env.payload)
     let mut accepted: List[bool] = list.filled(list.len(keyring), false)
-    let indexed = list.len(keyring) > 4
+    let indexed = list.len(keyring) > KEYRING_INDEX_THRESHOLD
     let mut id_index: Map[String, u64] = map.new()
     if indexed {
         for i in 0 .. list.len(keyring) {
@@ -331,7 +342,7 @@ pub fn verify_threshold(
 /// Refuses a keyring with an empty id, a repeated id, a repeated public key, or a key of
 /// the wrong shape.
 pub fn check_keyring(keyring: List[Key]) -> Result[(), VerifyError] {
-    if list.len(keyring) > 4 {
+    if list.len(keyring) > KEYRING_INDEX_THRESHOLD {
         let mut ids: Map[String, u64] = map.new()
         let mut public_keys: std.set.Set[Bytes] = std.set.new()
         for i in 0 .. list.len(keyring) {
@@ -393,10 +404,12 @@ fn same_key(a: PublicKey, b: PublicKey) -> bool {
 /// unpadded. Whitespace, mixed alphabets and nonzero pad bits are refused.
 pub fn decode_base64(text: Bytes) -> Result[Bytes, ()] {
     let mut out: Bytes = list.new()
-    if std.base64.decode(mut out, text)
-        || std.base64.decode_unpadded(mut out, text)
-        || std.base64.decode_url(mut out, text, true)
-        || std.base64.decode_url(mut out, text, false) {
+    let decoded = if list.len(text) % 4 == 0 {
+        std.base64.decode(mut out, text) || std.base64.decode_url(mut out, text, true)
+    } else {
+        std.base64.decode_unpadded(mut out, text) || std.base64.decode_url(mut out, text, false)
+    }
+    if decoded {
         Ok(take out)
     } else {
         Error(())

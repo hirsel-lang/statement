@@ -107,12 +107,35 @@ fn digest_bytes(algorithm: String) -> (u64, u64) {
 }
 
 fn lower_hex(value: String) -> bool {
-    for b in string.as_bytes(value) {
+    let text = string.as_bytes(value)
+    if list.len(text) >= 16 {
+        return lower_hex_wide(text, list.len(text))
+    }
+    for b in text {
         if !((b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f')) {
             return false
         }
     }
     true
+}
+
+fn lower_hex_wide(b: Bytes, n: u64) -> bool noalloc {
+    let zero: Simd[u8, 16] = simd.splat(b'0')
+    let ten: Simd[u8, 16] = simd.splat(10u8)
+    let a: Simd[u8, 16] = simd.splat(b'a')
+    let six: Simd[u8, 16] = simd.splat(6u8)
+    let mut i: u64 = 0
+    while i + 16 <= n {
+        let v: Simd[u8, 16] = list.lanes(b, i)
+        let hex = simd.lt(simd.wrapping_sub(v, zero), ten) | simd.lt(simd.wrapping_sub(v, a), six)
+        if simd.bitmask(hex) != 65535u64 {
+            return false
+        }
+        i += 16
+    }
+    let v: Simd[u8, 16] = list.lanes(b, n - 16)
+    let hex = simd.lt(simd.wrapping_sub(v, zero), ten) | simd.lt(simd.wrapping_sub(v, a), six)
+    simd.bitmask(hex) == 65535u64
 }
 
 fn digest_ok(d: Digest) -> bool {
@@ -121,7 +144,37 @@ fn digest_ok(d: Digest) -> bool {
     if short == 0 {
         return n > 0
     }
-    lower_hex(d.value) && (n == 2 * short || n == 2 * long)
+    (n == 2 * short || n == 2 * long) && lower_hex(d.value)
+}
+
+fn check_digests(entries: List[Digest], subject: u64) -> Result[(), Error] {
+    if list.len(entries) >= 64 {
+        return check_many_digests(entries, subject)
+    }
+    for a in 0 .. list.len(entries) {
+        if !digest_ok(entries[a]) {
+            return Error(BadDigest(subject, clone(entries[a].algorithm)))
+        }
+        for b in 0 .. a {
+            if entries[a].algorithm == entries[b].algorithm {
+                return Error(DuplicateAlgorithm(subject))
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_many_digests(entries: List[Digest], subject: u64) -> Result[(), Error] {
+    let mut algorithms: std.set.Set[String] = std.set.new()
+    for d in entries {
+        if !digest_ok(d) {
+            return Error(BadDigest(subject, clone(d.algorithm)))
+        }
+        if !std.set.insert(mut algorithms, clone(d.algorithm)) {
+            return Error(DuplicateAlgorithm(subject))
+        }
+    }
+    Ok(())
 }
 
 /// Parses a v1 statement from payload bytes of at most `max_payload_bytes`. `_type` must
@@ -193,23 +246,7 @@ pub fn parse_statement(payload: Bytes, limits: envelope.Limits) -> Result[Statem
         if list.is_empty(entries) {
             return Error(EmptyDigestSet(i))
         }
-        let mut algorithms: std.set.Set[String] = std.set.new()
-        for a in 0 .. list.len(entries) {
-            if !digest_ok(entries[a]) {
-                return Error(BadDigest(i, clone(entries[a].algorithm)))
-            }
-            if list.len(entries) >= 64 {
-                if !std.set.insert(mut algorithms, clone(entries[a].algorithm)) {
-                    return Error(DuplicateAlgorithm(i))
-                }
-            } else {
-                for b in 0 .. a {
-                    if entries[a].algorithm == entries[b].algorithm {
-                        return Error(DuplicateAlgorithm(i))
-                    }
-                }
-            }
-        }
+        check_digests(entries, i)?
         let name = match raw_name {
             Some(take n) => take n,
             None => string.new(),
