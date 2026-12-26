@@ -173,11 +173,15 @@ pub fn parse_json(input: Bytes, limits: Limits) -> Result[Envelope, ParseError] 
     ))
 }
 
+pkg fn json_capacity(n: u64) -> u64 noalloc {
+    int.saturating_add(n, n / 3 + 128)
+}
+
 /// Writes the envelope as compact JSON with members in the order `payloadType`,
 /// `payload`, `signatures`, standard padded base64, and `keyid` omitted when empty.
 /// `parse_json` reads back an equal envelope.
 pub fn to_json(env: Envelope) -> String {
-    let mut out = string.with_capacity(list.len(env.payload) * 4 / 3 + 128)
+    let mut out = string.with_capacity(json_capacity(list.len(env.payload)))
     string.push(mut out, "{\"payloadType\":")
     std.json.push_quoted(mut out, env.payload_type)
     string.push(mut out, ",\"payload\":\"")

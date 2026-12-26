@@ -418,41 +418,57 @@ fn parse_document(payload: Bytes, root: bool, limits: envelope.Limits) -> Result
     }
     let mut keys: List[TrustedKey] = list.with_capacity(list.len(raw_keys))
     let mut key_ids: List[KeyId] = list.with_capacity(list.len(raw_keys))
-    for k in raw_keys {
-        if let Some(p) = k.problem {
-            return Error(Document(clone(p)))
+    let mut ids: std.set.Set[String] = std.set.new()
+    let mut public_keys: std.set.Set[Bytes] = std.set.new()
+    let index_keys = list.len(raw_keys) >= 64
+    for take k in take raw_keys {
+        let RawKey(
+            id: raw_id,
+            public_key: public_key,
+            scopes: scopes,
+            expires: expires,
+            problem: problem,
+        ) = take k
+        if let Some(take p) = problem {
+            return Error(Document(take p))
         }
-        let Some(id) = k.id else {
+        let Some(take id) = raw_id else {
             return Error(Document("key without keyid"))
         }
-        let Some(pk_text) = k.public_key else {
+        let Some(pk_text) = public_key else {
             return Error(Document("key without ed25519"))
         }
-        let Some(key_scopes) = k.scopes else {
+        let Some(take key_scopes) = scopes else {
             return Error(Document("key without scopes"))
         }
-        let Some(key_expires) = k.expires else {
+        let Some(key_expires) = expires else {
             return Error(Document("key without expires"))
         }
         if string.byte_len(id) == 0 {
             return Error(BadKey(""))
         }
         let Ok(pk) = decode_key(pk_text) else {
-            return Error(BadKey(clone(id)))
+            return Error(BadKey(take id))
         }
         check_scopes(key_scopes)?
-        for other in keys {
-            if other.id == id || other.public_key_ed25519 == pk {
-                return Error(DuplicateKey(clone(id)))
+        if index_keys {
+            if !std.set.insert(mut ids, clone(id)) || !std.set.insert(mut public_keys, clone(pk)) {
+                return Error(DuplicateKey(take id))
+            }
+        } else {
+            for other in keys {
+                if other.id == id || other.public_key_ed25519 == pk {
+                    return Error(DuplicateKey(take id))
+                }
             }
         }
         list.push(mut key_ids, clone(id))
         list.push(
             mut keys,
             TrustedKey(
-                id: clone(id),
+                id: take id,
                 public_key_ed25519: take pk,
-                scopes: clone(key_scopes),
+                scopes: take key_scopes,
                 expires_unix_s: key_expires,
             ),
         )
@@ -538,15 +554,6 @@ pub fn parse_delegation(payload: Bytes, limits: envelope.Limits) -> Result[Deleg
     ))
 }
 
-fn is_revoked(revoked: List[Bytes], pk: Bytes) -> bool {
-    for r in revoked {
-        if r == pk {
-            return true
-        }
-    }
-    false
-}
-
 /// The keys of `keys` that may sign for every pattern of `needed`: unexpired at
 /// `now_unix_s`, not revoked, and with scopes that cover each needed pattern.
 fn eligible(
@@ -556,10 +563,23 @@ fn eligible(
     now_unix_s: u64,
 ) -> List[envelope.Key] {
     let mut out: List[envelope.Key] = list.new()
+    let indexed = list.len(keys) >= 64 && list.len(revoked) >= 64
+    let mut blocked: std.set.Set[Bytes] = std.set.new()
+    if indexed {
+        for pk in revoked {
+            let _ = std.set.insert(mut blocked, clone(pk))
+        }
+    }
     for k in keys {
-        if now_unix_s < k.expires_unix_s
-            && !is_revoked(revoked, k.public_key_ed25519)
-            && all_within(needed, k.scopes) {
+        if now_unix_s >= k.expires_unix_s {
+            continue
+        }
+        let refused = if indexed {
+            std.set.contains(blocked, k.public_key_ed25519)
+        } else {
+            std.list.contains(revoked, k.public_key_ed25519)
+        }
+        if !refused && all_within(needed, k.scopes) {
             list.push(
                 mut out,
                 envelope.Key(id: clone(k.id), public_key: Ed25519(clone(k.public_key_ed25519))),
@@ -661,7 +681,7 @@ pub fn verify_delegated(
     let mut names: List[String] = list.new()
     list.push(mut names, string.from(ROOT_ROLE))
     let mut role = clone(root.role)
-    let mut keys = clone(root.keys)
+    let mut delegated_keys: Option[List[TrustedKey]] = None
     for link in chain.links {
         if link.payload_type != DELEGATION_PAYLOAD_TYPE {
             return Error(WrongPayloadType(clone(link.payload_type)))
@@ -681,14 +701,17 @@ pub fn verify_delegated(
             return Error(ScopeEscalation(clone(d.role.name)))
         }
         for k in d.keys {
-            if is_revoked(root.revoked, k.public_key_ed25519) {
+            if std.list.contains(root.revoked, k.public_key_ed25519) {
                 return Error(Revoked(clone(k.id)))
             }
         }
         let _ = signed_by(
             link,
             role,
-            keys,
+            match delegated_keys {
+                Some(keys) => view keys,
+                None => view root.keys,
+            },
             root.revoked,
             d.role.allowed_scopes,
             now_unix_s,
@@ -712,13 +735,17 @@ pub fn verify_delegated(
             digest: _,
         ) = take d
         role = take next_role
-        keys = take next_keys
+        delegated_keys = Some(take next_keys)
     }
     if !within_any(required_scope, role.allowed_scopes) {
         return Error(ScopeDenied(clone(role.name)))
     }
     let mut needed: List[String] = list.with_capacity(1)
     list.push(mut needed, clone(required_scope))
+    let keys = match delegated_keys {
+        Some(held) => view held,
+        None => view root.keys,
+    }
     let envelope.Verified(
         payload_type: payload_type,
         payload: payload,

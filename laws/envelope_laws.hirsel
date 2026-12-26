@@ -341,3 +341,48 @@ fn verify_ed25519_returns_the_signed_payload() -> Result[(), String] {
         Error("an unsigned key verified")
     }
 }
+
+@test
+fn base64_alphabets_padding_and_canonical_bits() -> Result[(), String] {
+    let mut prefix = string.new()
+    let mut expected: Bytes = list.new()
+    for _ in 0u64 .. 33 {
+        for suffix in ["+/8=", "+/8", "-_8=", "-_8"] {
+            let Ok(decoded) = envelope.decode_base64(string.as_bytes("\(prefix)\(suffix)")) else {
+                return Error("canonical base64 refused")
+            }
+            let n = list.len(expected)
+            check(
+                list.len(decoded) == n + 2
+                    && list.slice(decoded, 0, n) == expected
+                    && decoded[n] == 251u8
+                    && decoded[n + 1] == 255u8,
+                "decoded bytes changed",
+            )?
+        }
+        for suffix in ["+_8=", "-/8", "/-8=", "_+8", "+/9", "-_9=", "+/8==", "-_8 ", "A"] {
+            check(
+                result.is_err(envelope.decode_base64(string.as_bytes("\(prefix)\(suffix)"))),
+                "invalid base64 accepted",
+            )?
+        }
+        string.push(mut prefix, "YWJj")
+        list.append(mut expected, b"abc")
+    }
+    Ok(())
+}
+
+@test
+fn envelope_capacity_saturates_without_intermediate_overflow() -> Result[(), String] {
+    let max = 18446744073709551615u64
+    let groups = (max - 128) / 4
+    for q in [0u64, 1u64, max / 8, groups] {
+        for tail in 0u64 .. 3 {
+            check(envelope.json_capacity(3 * q + tail) == 4 * q + tail + 128, "capacity")?
+        }
+    }
+    check(
+        envelope.json_capacity(3 * groups + 3) == max && envelope.json_capacity(max) == max,
+        "capacity wrapped",
+    )
+}

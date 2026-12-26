@@ -464,3 +464,74 @@ fn scope_patterns() -> Result[(), String] {
     }
     Ok(())
 }
+
+fn key_record(id: u64, material: u64) -> String {
+    let hash = sha256.hash(string.as_bytes("key-\(material)"))
+    let pk = std.base64.encode_string(bytebuf.view_inline(hash, 0, 32))
+    "{\"keyid\":\"k\(id)\",\"ed25519\":\"\(pk)\",\"scopes\":[\"*\"],\"expires\":2000000000}"
+}
+
+fn many_keys(last_id: u64, last_material: u64) -> Result[trust.TrustRoot, trust.Error] {
+    let mut doc = string.from(
+        "{\"_type\":\"https://hirsel.ai/statement/root/v1\",\"sequence\":1,\"expires\":2000000000,\"threshold\":1,\"scopes\":[\"*\"],\"keys\":[",
+    )
+    for i in 0u64 .. 128 {
+        string.push(mut doc, key_record(i, i))
+        string.push(mut doc, ",")
+    }
+    string.push(mut doc, key_record(last_id, last_material))
+    string.push(mut doc, "]}")
+    trust.parse_root(string.as_bytes(doc), envelope.defaults())
+}
+
+@test
+fn distinct_ids_and_public_keys_are_both_required_in_large_roles() -> Result[(), String] {
+    let Ok(r) = many_keys(128, 128) else {
+        return Error("distinct keys rejected")
+    }
+    for i in 0u64 .. 129 {
+        let hash = sha256.hash(string.as_bytes("key-\(i)"))
+        check(
+            r.role.key_ids[i] == "k\(i)"
+                && r.keys[i].id == r.role.key_ids[i]
+                && r.keys[i].public_key_ed25519 == bytebuf.view_inline(hash, 0, 32),
+            "key order or material changed",
+        )?
+    }
+    for i in [0u64, 64u64, 127u64] {
+        if let Error(DuplicateKey(id)) = many_keys(i, 128) {
+            check(id == "k\(i)", "wrong duplicate id")?
+        } else {
+            return Error("duplicate id accepted")
+        }
+        if let Error(DuplicateKey(id)) = many_keys(128, i) {
+            check(id == "k128", "wrong public key alias")?
+        } else {
+            return Error("duplicate public key accepted")
+        }
+    }
+    Ok(())
+}
+
+@test
+fn large_revocations_filter_signers_by_public_key() -> Result[(), String] {
+    let mut r = root()
+    let extra = result.unwrap(many_keys(128, 128))
+    for k in extra.keys {
+        list.push(mut r.role.key_ids, clone(k.id))
+        list.push(mut r.keys, clone(k))
+        list.push(mut r.revoked, clone(k.public_key_ed25519))
+    }
+    let Ok(d) = verify_at(r, vectors.STMT_ROOT12, [], "anything", vectors.NOW, no_floors()) else {
+        return Error("unrevoked signers refused")
+    }
+    check(d.key_ids == ["root1", "root2"], "unrevoked signers changed")?
+    list.push(mut r.revoked, envelope_laws.hex(vectors.PK_ROOT2))
+    if let Error(
+        ThresholdNotMet(role: role, verified: 1, required: 2),
+    ) = verify_at(r, vectors.STMT_ROOT12, [], "anything", vectors.NOW, no_floors()) {
+        check(role == "root", "wrong revoked role")
+    } else {
+        Error("revoked signer counted")
+    }
+}

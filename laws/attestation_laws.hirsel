@@ -258,3 +258,38 @@ fn open_statement_verifies_then_parses() -> Result[(), String] {
         Error("statement by an unknown key accepted")
     }
 }
+
+@test
+fn large_digest_sets_and_subjects_preserve_order_and_first_error() -> Result[(), String] {
+    let mut names = string.new()
+    let mut algorithms = string.new()
+    for i in 0u64 .. 192 {
+        string.push(mut names, "{\"name\":\"s\(i)\",\"digest\":{\"x\":\"\(i)\"}},")
+        string.push(mut algorithms, "\"a\(i)\":\"\(i)\",")
+    }
+    let final_subject = "{\"name\":\"last\",\"digest\":{\(algorithms)\"end\":\"v\"}}"
+    let doc = with_subject("\(names)\(final_subject)")
+    let Ok(s) = parsed(doc) else {
+        return Error("unique subjects and algorithms refused")
+    }
+    check(attestation.format_statement(s) == doc, "wire order changed")?
+    let empty = "{\"digest\":{\"x\":\"v\"}}"
+    let anonymous = "{\"name\":\"_\",\"digest\":{\"x\":\"v\"}}"
+    check(
+        result.is_ok(parsed(with_subject("\(names)\(empty),\(anonymous),\(empty),\(anonymous)"))),
+        "repeated anonymous names refused",
+    )?
+    for i in [0u64, 96u64, 191u64] {
+        let repeated = "{\"name\":\"s\(i)\",\"digest\":{\"x\":\"v\"}}"
+        if let Error(DuplicateSubject(name)) = parsed(with_subject("\(names)\(repeated)")) {
+            check(name == "s\(i)", "wrong duplicate subject")?
+        } else {
+            return Error("duplicate subject accepted")
+        }
+        let both = "{\"name\":\"s\(i)\",\"digest\":{\(algorithms)\"a\(i)\":\"v\"}}"
+        if let Error(DuplicateAlgorithm(192)) = parsed(with_subject("\(names)\(both)")) {} else {
+            return Error("duplicate digest must precede duplicate subject")
+        }
+    }
+    Ok(())
+}

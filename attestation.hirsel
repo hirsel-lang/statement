@@ -178,43 +178,56 @@ pub fn parse_statement(payload: Bytes, limits: envelope.Limits) -> Result[Statem
     if list.len(raw) > limits.max_subjects {
         return Error(TooManySubjects(list.len(raw)))
     }
+    let index_names = list.len(raw) >= 64
+    let mut names: std.set.Set[String] = std.set.new()
     let mut subjects: List[Subject] = list.with_capacity(list.len(raw))
     let mut i: u64 = 0
-    for r in raw {
-        if let Some(name) = r.duplicate {
-            return Error(DuplicateField(clone(name)))
+    for take r in take raw {
+        let RawSubject(name: raw_name, digest: digest, duplicate: duplicate) = take r
+        if let Some(take name) = duplicate {
+            return Error(DuplicateField(take name))
         }
-        let Some(entries) = r.digest else {
+        let Some(take entries) = digest else {
             return Error(EmptyDigestSet(i))
         }
         if list.is_empty(entries) {
             return Error(EmptyDigestSet(i))
         }
+        let mut algorithms: std.set.Set[String] = std.set.new()
         for a in 0 .. list.len(entries) {
             if !digest_ok(entries[a]) {
                 return Error(BadDigest(i, clone(entries[a].algorithm)))
             }
-            for b in 0 .. a {
-                if entries[a].algorithm == entries[b].algorithm {
+            if list.len(entries) >= 64 {
+                if !std.set.insert(mut algorithms, clone(entries[a].algorithm)) {
                     return Error(DuplicateAlgorithm(i))
+                }
+            } else {
+                for b in 0 .. a {
+                    if entries[a].algorithm == entries[b].algorithm {
+                        return Error(DuplicateAlgorithm(i))
+                    }
                 }
             }
         }
-        let name = match r.name {
-            Some(n) => clone(n),
+        let name = match raw_name {
+            Some(take n) => take n,
             None => string.new(),
         }
         if string.byte_len(name) > 0 && name != "_" {
-            for s in subjects {
-                if s.name == name {
+            if index_names {
+                if !std.set.insert(mut names, clone(name)) {
                     return Error(DuplicateSubject(take name))
+                }
+            } else {
+                for s in subjects {
+                    if s.name == name {
+                        return Error(DuplicateSubject(take name))
+                    }
                 }
             }
         }
-        list.push(
-            mut subjects,
-            Subject(name: take name, digest: DigestSet(entries: clone(entries))),
-        )
+        list.push(mut subjects, Subject(name: take name, digest: DigestSet(entries: take entries)))
         i += 1
     }
     let predicate = match predicate {
