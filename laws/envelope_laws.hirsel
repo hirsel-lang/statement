@@ -141,6 +141,58 @@ fn one_key_never_counts_twice() -> Result[(), String] {
     }
 }
 
+@test
+fn keyring_rejects_duplicate_ids_and_public_keys() -> Result[(), String] {
+    let mut same_id: List[envelope.Key] = list.new()
+    list.push(mut same_id, ed("same", vectors.PK_ROOT1))
+    list.push(mut same_id, ed("same", vectors.PK_ROOT2))
+    if let Error(DuplicateKey(id)) = envelope.check_keyring(same_id) {
+        check(id == "same", "duplicate id name")?
+    } else {
+        return Error("duplicate id accepted")
+    }
+    let mut same_key: List[envelope.Key] = list.new()
+    list.push(mut same_key, ed("first", vectors.PK_ROOT1))
+    list.push(mut same_key, ed("second", vectors.PK_ROOT1))
+    if let Error(DuplicateKey(id)) = envelope.check_keyring(same_key) {
+        check(id == "second", "duplicate public key name")
+    } else {
+        Error("duplicate public key accepted")
+    }
+}
+
+fn large_ring() -> List[envelope.Key] {
+    let mut ring: List[envelope.Key] = list.new()
+    list.push(mut ring, ed("root1", vectors.PK_ROOT1))
+    list.push(mut ring, ed("root2", vectors.PK_ROOT2))
+    let base = hex(vectors.PK_ROOT3)
+    let mut tag = 1u8
+    for i in 0u64 .. 62u64 {
+        let mut pk = clone(base)
+        pk[0] ^= tag
+        tag += 1u8
+        list.push(mut ring, envelope.Key(id: "bulk\(i)", public_key: Ed25519(take pk)))
+    }
+    take ring
+}
+
+@test
+fn large_keyring_hints_and_forged_signatures_keep_threshold_semantics() -> Result[(), String] {
+    let ring = large_ring()
+    check(list.len(ring) == 64, "large ring size")?
+    let Some(ids) = verified(parse(vectors.HELLO_ROOT12), ring, 2) else {
+        return Error("large hinted ring refused")
+    }
+    check(ids == ["root1", "root2"], "large hinted signer ids")?
+    let mut forged = parse(vectors.HELLO_ROOT12)
+    forged.signatures[1].sig[0] ^= 1
+    check(not_met(forged, large_ring(), 2, 1), "forged signature met threshold")?
+    let Some(unhinted) = verified(parse(vectors.HELLO_NO_KEYID), large_ring(), 1) else {
+        return Error("large unhinted ring refused")
+    }
+    check(unhinted == ["root2"], "large unhinted signer ids")
+}
+
 // PAE binds the payload type, and a signature over bare type || body is not a DSSE
 // signature.
 @test

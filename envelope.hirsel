@@ -286,14 +286,29 @@ pub fn verify_threshold(
     }
     let message = pae.encode(env.payload_type, env.payload)
     let mut accepted: List[bool] = list.filled(list.len(keyring), false)
+    let indexed = list.len(keyring) > 4
+    let mut id_index: Map[String, u64] = map.new()
+    if indexed {
+        for i in 0 .. list.len(keyring) {
+            map.insert(mut id_index, clone(keyring[i].id), i)
+        }
+    }
     for s in env.signatures {
         let hinted = string.byte_len(s.key_id) > 0
-        for i in 0 .. list.len(keyring) {
-            let k = keyring[i]
-            if !accepted[i]
-                && (!hinted || k.id == s.key_id)
-                && verify_signature(k.public_key, message, s.sig) {
-                accepted[i] = true
+        if hinted && indexed {
+            if let Some(i) = option.copied(map.get(id_index, s.key_id)) {
+                if !accepted[i] && verify_signature(keyring[i].public_key, message, s.sig) {
+                    accepted[i] = true
+                }
+            }
+        } else {
+            for i in 0 .. list.len(keyring) {
+                let k = keyring[i]
+                if !accepted[i]
+                    && (!hinted || k.id == s.key_id)
+                    && verify_signature(k.public_key, message, s.sig) {
+                    accepted[i] = true
+                }
             }
         }
     }
@@ -316,6 +331,22 @@ pub fn verify_threshold(
 /// Refuses a keyring with an empty id, a repeated id, a repeated public key, or a key of
 /// the wrong shape.
 pub fn check_keyring(keyring: List[Key]) -> Result[(), VerifyError] {
+    if list.len(keyring) > 4 {
+        let mut ids: Map[String, u64] = map.new()
+        let mut public_keys: std.set.Set[Bytes] = std.set.new()
+        for i in 0 .. list.len(keyring) {
+            let k = keyring[i]
+            if string.byte_len(k.id) == 0 || !key_shape(k.public_key) {
+                return Error(BadKey(clone(k.id)))
+            }
+            if map.contains(ids, k.id)
+                || !std.set.insert(mut public_keys, public_key_bytes(k.public_key)) {
+                return Error(DuplicateKey(clone(k.id)))
+            }
+            map.insert(mut ids, clone(k.id), i)
+        }
+        return Ok(())
+    }
     for i in 0 .. list.len(keyring) {
         let k = keyring[i]
         if string.byte_len(k.id) == 0 || !key_shape(k.public_key) {
@@ -329,6 +360,13 @@ pub fn check_keyring(keyring: List[Key]) -> Result[(), VerifyError] {
         }
     }
     Ok(())
+}
+
+fn public_key_bytes(k: PublicKey) -> Bytes {
+    match k {
+        Ed25519(pk) => clone(pk),
+        EcdsaP256(pk) => clone(pk),
+    }
 }
 
 fn key_shape(k: PublicKey) -> bool {
