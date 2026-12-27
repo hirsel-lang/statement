@@ -194,7 +194,11 @@ pub fn parse_statement(payload: Bytes, limits: envelope.Limits) -> Result[Statem
     let seen = match std.json.decode(text, read_seen) {
         Ok(take s) => take s,
         Error(WrongKind(_)) => return Error(WrongType("statement")),
-        Error(e) => return Error(Syntax(offset(e))),
+        Error(Syntax(i)) => return Error(Syntax(i)),
+        Error(NotFinite(i)) => return Error(Syntax(i)),
+        Error(Build(_)) => return Error(Syntax(0)),
+        Error(Depth) => return Error(Syntax(0)),
+        Error(IntegerRange(i)) => return Error(Syntax(i)),
     }
     let Seen(
         statement_type: statement_type,

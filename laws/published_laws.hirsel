@@ -17,7 +17,13 @@ fn outcome(env: envelope.Envelope, threshold: u64) -> String {
             take ids
         },
         Error(ThresholdNotMet(verified: n, required: _)) => "!\(n)",
-        Error(_) => "refused",
+        Error(
+            envelope.InvalidThreshold(..)
+                | envelope.DuplicateKey(..)
+                | envelope.BadKey(..)
+                | envelope.PayloadOverLimit(..)
+                | envelope.SignaturesOverLimit(..),
+        ) => "refused",
     }
 }
 
@@ -91,7 +97,22 @@ fn specification_statements_read_as_printed() -> Result[(), String] {
             Error(BadDigest(_, _)) => if list.len(e.want) > 0 {
                 return Error("\(e.source) refused")
             },
-            Error(_) => return Error("\(e.source) refused for another reason"),
+            Error(
+                attestation.PayloadTooLarge(..)
+                    | attestation.NotUtf8
+                    | attestation.Syntax(..)
+                    | attestation.NotObject
+                    | attestation.MissingField(..)
+                    | attestation.DuplicateField(..)
+                    | attestation.WrongType(..)
+                    | attestation.NoSubjects
+                    | attestation.TooManySubjects(..)
+                    | attestation.EmptyDigestSet(..)
+                    | attestation.DuplicateAlgorithm(..)
+                    | attestation.DuplicateSubject(..)
+                    | attestation.EmptyPredicateType
+                    | attestation.PredicateNotObject,
+            ) => return Error("\(e.source) refused for another reason"),
         }
     }
     Ok(())

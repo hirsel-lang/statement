@@ -391,11 +391,11 @@ fn same_key(a: PublicKey, b: PublicKey) -> bool {
     match a {
         Ed25519(x) => match b {
             Ed25519(y) => x == y,
-            _ => false,
+            EcdsaP256(..) => false,
         },
         EcdsaP256(x) => match b {
             EcdsaP256(y) => x == y,
-            _ => false,
+            Ed25519(..) => false,
         },
     }
 }
