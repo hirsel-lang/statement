@@ -65,6 +65,13 @@ jobs:
         hirsel.ai/statement@1/trust_laws/scope_patterns
         hirsel.ai/statement@1/trust_laws/sequences_never_roll_back_or_fork
         hirsel.ai/statement@1/trust_laws/trust_documents_are_strict
+        hirsel.ai/statement@1/attestation_laws/large_digest_sets_and_subjects_preserve_order_and_first_error
+        hirsel.ai/statement@1/envelope_laws/base64_alphabets_padding_and_canonical_bits
+        hirsel.ai/statement@1/envelope_laws/envelope_capacity_saturates_without_intermediate_overflow
+        hirsel.ai/statement@1/envelope_laws/keyring_rejects_duplicate_ids_and_public_keys
+        hirsel.ai/statement@1/envelope_laws/large_keyring_hints_and_forged_signatures_keep_threshold_semantics
+        hirsel.ai/statement@1/trust_laws/distinct_ids_and_public_keys_are_both_required_in_large_roles
+        hirsel.ai/statement@1/trust_laws/large_revocations_filter_signers_by_public_key
       floors: '{".":42}'
       corpus: |-
         . --exact hirsel.ai/statement@1/pae_laws/dsse_utf8_octet_counts
