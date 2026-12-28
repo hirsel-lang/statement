@@ -259,23 +259,29 @@ fn read_key(s: String, mut c: std.json.Cursor) -> Result[RawKey, std.json.Error]
             mut v: std.json.Cursor,
             mut r: RawKey,
         ) -> Result[(), std.json.Error] {
-            if key == "keyid" {
-                note(mut r.problem, key, option.is_some(r.id))
-                r.id = Some(envelope.read_text(input, mut v)?)
-            } else if key == "ed25519" {
-                note(mut r.problem, key, option.is_some(r.public_key))
-                r.public_key = Some(envelope.read_text(input, mut v)?)
-            } else if key == "scopes" {
-                note(mut r.problem, key, option.is_some(r.scopes))
-                r.scopes = Some(text_list(input, mut v)?)
-            } else if key == "expires" {
-                note(mut r.problem, key, option.is_some(r.expires))
-                r.expires = Some(std.json.read_u64(input, mut v)?)
-            } else {
-                if let None = r.problem {
-                    r.problem = Some("unknown key member \(key)")
-                }
-                std.json.skip_value(input, mut v)?
+            match key {
+                "keyid" => {
+                    note(mut r.problem, key, option.is_some(r.id))
+                    r.id = Some(envelope.read_text(input, mut v)?)
+                },
+                "ed25519" => {
+                    note(mut r.problem, key, option.is_some(r.public_key))
+                    r.public_key = Some(envelope.read_text(input, mut v)?)
+                },
+                "scopes" => {
+                    note(mut r.problem, key, option.is_some(r.scopes))
+                    r.scopes = Some(text_list(input, mut v)?)
+                },
+                "expires" => {
+                    note(mut r.problem, key, option.is_some(r.expires))
+                    r.expires = Some(std.json.read_u64(input, mut v)?)
+                },
+                _ => {
+                    if let None = r.problem {
+                        r.problem = Some("unknown key member \(key)")
+                    }
+                    std.json.skip_value(input, mut v)?
+                },
             }
             Ok(())
         },
@@ -305,40 +311,51 @@ fn read_seen(s: String, mut c: std.json.Cursor) -> Result[Seen, std.json.Error] 
             mut v: std.json.Cursor,
             mut d: Seen,
         ) -> Result[(), std.json.Error] {
-            if key == "_type" {
-                note(mut d.problem, key, option.is_some(d.doc_type))
-                d.doc_type = Some(envelope.read_text(input, mut v)?)
-            } else if key == "role" {
-                note(mut d.problem, key, option.is_some(d.role))
-                d.role = Some(envelope.read_text(input, mut v)?)
-            } else if key == "delegator" {
-                note(mut d.problem, key, option.is_some(d.delegator))
-                d.delegator = Some(envelope.read_text(input, mut v)?)
-            } else if key == "sequence" {
-                note(mut d.problem, key, option.is_some(d.sequence))
-                d.sequence = Some(std.json.read_u64(input, mut v)?)
-            } else if key == "expires" {
-                note(mut d.problem, key, option.is_some(d.expires))
-                d.expires = Some(std.json.read_u64(input, mut v)?)
-            } else if key == "threshold" {
-                note(mut d.problem, key, option.is_some(d.threshold))
-                d.threshold = Some(std.json.read_u64(input, mut v)?)
-            } else if key == "scopes" {
-                note(mut d.problem, key, option.is_some(d.scopes))
-                d.scopes = Some(text_list(input, mut v)?)
-            } else if key == "keys" {
-                note(mut d.problem, key, option.is_some(d.keys))
-                let mut keys: List[RawKey] = list.new()
-                std.json.list_of(mut keys, input, mut v, read_key)?
-                d.keys = Some(take keys)
-            } else if key == "revoked" {
-                note(mut d.problem, key, option.is_some(d.revoked))
-                d.revoked = Some(text_list(input, mut v)?)
-            } else {
-                if let None = d.problem {
-                    d.problem = Some("unknown member \(key)")
-                }
-                std.json.skip_value(input, mut v)?
+            match key {
+                "_type" => {
+                    note(mut d.problem, key, option.is_some(d.doc_type))
+                    d.doc_type = Some(envelope.read_text(input, mut v)?)
+                },
+                "role" => {
+                    note(mut d.problem, key, option.is_some(d.role))
+                    d.role = Some(envelope.read_text(input, mut v)?)
+                },
+                "delegator" => {
+                    note(mut d.problem, key, option.is_some(d.delegator))
+                    d.delegator = Some(envelope.read_text(input, mut v)?)
+                },
+                "sequence" => {
+                    note(mut d.problem, key, option.is_some(d.sequence))
+                    d.sequence = Some(std.json.read_u64(input, mut v)?)
+                },
+                "expires" => {
+                    note(mut d.problem, key, option.is_some(d.expires))
+                    d.expires = Some(std.json.read_u64(input, mut v)?)
+                },
+                "threshold" => {
+                    note(mut d.problem, key, option.is_some(d.threshold))
+                    d.threshold = Some(std.json.read_u64(input, mut v)?)
+                },
+                "scopes" => {
+                    note(mut d.problem, key, option.is_some(d.scopes))
+                    d.scopes = Some(text_list(input, mut v)?)
+                },
+                "keys" => {
+                    note(mut d.problem, key, option.is_some(d.keys))
+                    let mut keys: List[RawKey] = list.new()
+                    std.json.list_of(mut keys, input, mut v, read_key)?
+                    d.keys = Some(take keys)
+                },
+                "revoked" => {
+                    note(mut d.problem, key, option.is_some(d.revoked))
+                    d.revoked = Some(text_list(input, mut v)?)
+                },
+                _ => {
+                    if let None = d.problem {
+                        d.problem = Some("unknown member \(key)")
+                    }
+                    std.json.skip_value(input, mut v)?
+                },
             }
             Ok(())
         },

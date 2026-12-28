@@ -81,28 +81,15 @@ type RawSubject {
 /// The standard algorithms and their digest byte lengths, from the v1 DigestSet spec and
 /// the reference Go `HashAlgorithm` table. The git algorithms take SHA-1 or SHA-256.
 fn digest_bytes(algorithm: String) -> (u64, u64) {
-    if algorithm == "md5" {
-        (16, 16)
-    } else if algorithm == "sha1" {
-        (20, 20)
-    } else if algorithm == "gitBlob"
-        || algorithm == "gitCommit"
-        || algorithm == "gitTag"
-        || algorithm == "gitTree" {
-        (20, 32)
-    } else if algorithm == "sha224" || algorithm == "sha512_224" || algorithm == "sha3_224" {
-        (28, 28)
-    } else if algorithm == "sha256"
-        || algorithm == "sha512_256"
-        || algorithm == "sha3_256"
-        || algorithm == "dirHash" {
-        (32, 32)
-    } else if algorithm == "sha384" || algorithm == "sha3_384" {
-        (48, 48)
-    } else if algorithm == "sha512" || algorithm == "sha3_512" {
-        (64, 64)
-    } else {
-        (0, 0)
+    match algorithm {
+        "md5" => (16, 16),
+        "sha1" => (20, 20),
+        "gitBlob" | "gitCommit" | "gitTag" | "gitTree" => (20, 32),
+        "sha224" | "sha512_224" | "sha3_224" => (28, 28),
+        "sha256" | "sha512_256" | "sha3_256" | "dirHash" => (32, 32),
+        "sha384" | "sha3_384" => (48, 48),
+        "sha512" | "sha3_512" => (64, 64),
+        _ => (0, 0),
     }
 }
 
@@ -428,40 +415,44 @@ fn read_seen(s: String, mut c: std.json.Cursor) -> Result[Seen, std.json.Error] 
             mut v: std.json.Cursor,
             mut seen: Seen,
         ) -> Result[(), std.json.Error] {
-            if key == "_type" {
-                if let Some(_) = seen.statement_type {
-                    seen.duplicate = Some(string.from(key))
-                }
-                seen.statement_type = Some(envelope.read_text(input, mut v)?)
-            } else if key == "subject" {
-                if let Some(_) = seen.subject {
-                    seen.duplicate = Some(string.from(key))
-                }
-                let mut subjects: List[RawSubject] = list.new()
-                std.json.list_of(mut subjects, input, mut v, read_subject)?
-                seen.subject = Some(take subjects)
-            } else if key == "predicateType" {
-                if let Some(_) = seen.predicate_type {
-                    seen.duplicate = Some(string.from(key))
-                }
-                seen.predicate_type = Some(envelope.read_text(input, mut v)?)
-            } else if key == "predicate" {
-                if let Some(_) = seen.predicate {
-                    seen.duplicate = Some(string.from(key))
-                }
-                let kind = std.json.peek(input, v)?
-                if kind == JsonNull {
-                    std.json.skip_value(input, mut v)?
-                    seen.predicate = Some(None)
-                } else {
-                    if kind != JsonObject {
-                        seen.not_object = true
+            match key {
+                "_type" => {
+                    if let Some(_) = seen.statement_type {
+                        seen.duplicate = Some(string.from(key))
                     }
-                    let raw = std.json.read_raw(input, mut v)?
-                    seen.predicate = Some(Some(string.from(raw)))
-                }
-            } else {
-                std.json.skip_value(input, mut v)?
+                    seen.statement_type = Some(envelope.read_text(input, mut v)?)
+                },
+                "subject" => {
+                    if let Some(_) = seen.subject {
+                        seen.duplicate = Some(string.from(key))
+                    }
+                    let mut subjects: List[RawSubject] = list.new()
+                    std.json.list_of(mut subjects, input, mut v, read_subject)?
+                    seen.subject = Some(take subjects)
+                },
+                "predicateType" => {
+                    if let Some(_) = seen.predicate_type {
+                        seen.duplicate = Some(string.from(key))
+                    }
+                    seen.predicate_type = Some(envelope.read_text(input, mut v)?)
+                },
+                "predicate" => {
+                    if let Some(_) = seen.predicate {
+                        seen.duplicate = Some(string.from(key))
+                    }
+                    let kind = std.json.peek(input, v)?
+                    if kind == JsonNull {
+                        std.json.skip_value(input, mut v)?
+                        seen.predicate = Some(None)
+                    } else {
+                        if kind != JsonObject {
+                            seen.not_object = true
+                        }
+                        let raw = std.json.read_raw(input, mut v)?
+                        seen.predicate = Some(Some(string.from(raw)))
+                    }
+                },
+                _ => std.json.skip_value(input, mut v)?,
             }
             Ok(())
         },
